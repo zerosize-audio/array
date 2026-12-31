@@ -1,6 +1,6 @@
 //! A scene: everything a GRID cell stores and morphs, as plain copyable data.
 
-use super::cursor::{MAX_TAPS, SlotBank};
+use super::cursor::{MAX_TAPS, SlotBank, TapLanes};
 use super::spec::{Engine, KNOBS, LatencyRegime, Source, Topology};
 
 pub const SLOTS: usize = 3;
@@ -101,10 +101,9 @@ impl LatencyPlan {
             // The loop must stay short, or the feedback turns into a 43 ms echo; and one
             // spectral stage inside it would smear itself on every pass.
             Topology::FeedbackLoop => ([false; SLOTS], [0, 0], 0),
-            Topology::ParallelMerge | Topology::CrossExcite => {
-                // In CROSS_EXCITE B feeds A's side input before both are summed, so only one of
-                // the two may be late.
-                let b = b && !(topology == Topology::CrossExcite && a);
+            // B only excites A, so it is not on the path; late, it would excite the past.
+            Topology::CrossExcite => ([a, false, c && !a], [0, 0], lat(a || c)),
+            Topology::ParallelMerge => {
                 let sum = lat(a).max(lat(b));
                 (
                     [a, b, c && sum == 0],
@@ -179,6 +178,42 @@ impl Scene {
     }
 }
 
+/// The scene `t` (0..=1) of the way between two of the same structure, and how much of each
+/// cursor there is. A cursor only one of them has keeps its place and fades.
+#[must_use]
+pub fn blend(from: &Scene, to: &Scene, t: f32) -> (Scene, [TapLanes; SLOTS]) {
+    let mix = |a: f32, b: f32| a + (b - a) * t;
+    let near = if t < 0.5 { from } else { to };
+    let mut out = *near;
+    out.feedback = mix(from.feedback, to.feedback);
+    let mut weights = [TapLanes::ZERO; SLOTS];
+    for s in 0..SLOTS {
+        let (a, b, o) = (&from.slots[s], &to.slots[s], &mut out.slots[s]);
+        o.mix = mix(a.mix, b.mix);
+        o.spread = mix(a.spread, b.spread);
+        for (k, spec) in o.engine.knobs().iter().enumerate() {
+            if !spec.map.is_stepped() {
+                o.knobs[k] = mix(a.knobs[k], b.knobs[k]);
+            }
+        }
+        let (na, nb) = (a.count(), b.count());
+        o.bank.active_count = na.max(nb);
+        for i in 0..na.max(nb) {
+            let (pa, pb) = match (i < na, i < nb) {
+                (true, true) => (&a.bank, &b.bank),
+                (true, false) => (&a.bank, &a.bank),
+                (false, _) => (&b.bank, &b.bank),
+            };
+            o.bank.x[i] = mix(pa.x[i], pb.x[i]);
+            o.bank.y[i] = mix(pa.y[i], pb.y[i]);
+            o.bank.z[i] = mix(pa.z[i], pb.z[i]);
+            o.bank.flag[i] = if t < 0.5 { pa.flag[i] } else { pb.flag[i] };
+            weights[s][i] = mix(f32::from(i < na), f32::from(i < nb));
+        }
+    }
+    (out, weights)
+}
+
 /// The curve of a morph: eases in and out.
 #[inline]
 #[must_use]
@@ -207,7 +242,11 @@ mod tests {
                 let [a, b, c] = p.spectral.map(|s| if s { SPECTRAL_LATENCY } else { 0 });
                 let paths = match topology {
                     Topology::Serial | Topology::FeedbackLoop => vec![a + b + c],
-                    Topology::ParallelMerge | Topology::CrossExcite => {
+                    Topology::CrossExcite => {
+                        assert_eq!(b, 0);
+                        vec![a + c]
+                    }
+                    Topology::ParallelMerge => {
                         vec![a + p.branch[0] + c, b + p.branch[1] + c]
                     }
                     Topology::SplitDual => vec![a + b + p.branch[0], a + c + p.branch[1]],
@@ -221,6 +260,24 @@ mod tests {
         }
         let none = LatencyPlan::new(LatencyRegime::Realtime, Topology::Serial, [true; 3]);
         assert_eq!(none, LatencyPlan::default());
+    }
+
+    #[test]
+    fn surplus_cursors_fade_where_they_are() {
+        let mut a = Scene::default();
+        let mut b = a;
+        a.slots[0].bank.active_count = 1;
+        b.slots[0].bank.active_count = 3;
+        a.slots[0].bank.x[0] = 0.2;
+        b.slots[0].bank.x[0] = 0.4;
+        b.slots[0].bank.x[2] = 0.9;
+        let (mid, w) = blend(&a, &b, 0.5);
+        assert!((mid.slots[0].bank.x[0] - 0.3).abs() < 1e-6);
+        assert_eq!(mid.slots[0].bank.x[2], 0.9);
+        assert_eq!((w[0][0], w[0][1], w[0][2], w[0][3]), (1.0, 0.5, 0.5, 0.0));
+        assert_eq!(blend(&a, &b, 1.0).0.slots[0].bank.active_count, 3);
+        let (end, w) = blend(&b, &a, 1.0);
+        assert_eq!((end.slots[0].bank.x[0], w[0][2]), (0.2, 0.0));
     }
 
     #[test]

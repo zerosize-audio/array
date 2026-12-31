@@ -24,6 +24,17 @@ impl<const N: usize> Lanes<N> {
     pub const fn splat(v: f32) -> Self {
         Self([v; N])
     }
+
+    #[inline(always)]
+    pub fn from_fn(f: impl FnMut(usize) -> f32) -> Self {
+        Self(std::array::from_fn(f))
+    }
+
+    pub fn clamp_unit(&mut self) {
+        for v in &mut self.0 {
+            *v = v.clamp(0.0, 1.0);
+        }
+    }
 }
 
 impl<const N: usize> Default for Lanes<N> {

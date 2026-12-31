@@ -158,12 +158,16 @@ impl StereoDelay {
     /// Delay by `samples` (0 passes through). The memory is written either way.
     #[inline(always)]
     pub fn tick(&mut self, x: [f32; 2], samples: usize) -> [f32; 2] {
-        let mut out = x;
         for c in 0..2 {
             self.0[c].push(x[c]);
-            out[c] = self.0[c].back(samples + 1);
         }
-        out
+        self.peek(samples)
+    }
+
+    /// What the last `tick` would have returned for another delay.
+    #[inline(always)]
+    pub fn peek(&self, samples: usize) -> [f32; 2] {
+        [0, 1].map(|c| self.0[c].back(samples + 1))
     }
 }
 
