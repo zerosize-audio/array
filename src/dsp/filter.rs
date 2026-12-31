@@ -1,0 +1,206 @@
+//! Lane-parallel building blocks: control-rate ramps, state-variable filters, saturators.
+//!
+//! The lane loops are plain fixed-size array loops: LLVM turns them into 4- or 8-wide SIMD at
+//! the alignment [`Lanes`] guarantees, on every target, without intrinsics.
+
+use super::cursor::{Lanes, SUB_BLOCK};
+use std::f32::consts::{PI, TAU};
+
+/// Values that move linearly from one control update to the next, so nothing zippers.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ramp<const N: usize> {
+    pub now: Lanes<N>,
+    step: Lanes<N>,
+}
+
+impl<const N: usize> Ramp<N> {
+    /// Reach `target` in one sub-block; at once if `jump`.
+    #[inline]
+    pub fn aim(&mut self, target: &Lanes<N>, jump: bool) {
+        if jump {
+            self.now = *target;
+            self.step = Lanes::ZERO;
+        } else {
+            for i in 0..N {
+                self.step[i] = (target[i] - self.now[i]) * (1.0 / SUB_BLOCK as f32);
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub fn tick(&mut self) {
+        for i in 0..N {
+            self.now[i] += self.step[i];
+        }
+    }
+}
+
+/// One value that moves linearly from one control update to the next.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Glide {
+    pub now: f32,
+    step: f32,
+}
+
+impl Glide {
+    #[inline]
+    pub fn aim(&mut self, target: f32, jump: bool) {
+        if jump {
+            *self = Self {
+                now: target,
+                step: 0.0,
+            };
+        } else {
+            self.step = (target - self.now) * (1.0 / SUB_BLOCK as f32);
+        }
+    }
+
+    #[inline(always)]
+    pub fn tick(&mut self) -> f32 {
+        self.now += self.step;
+        self.now
+    }
+}
+
+/// `N` trapezoidal state-variable filters.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Svf<const N: usize> {
+    ic1: Lanes<N>,
+    ic2: Lanes<N>,
+}
+
+impl<const N: usize> Svf<N> {
+    /// Returns `(low, band)`; high is `x - k * band - low`, and `k * band` has unity peak gain.
+    #[inline(always)]
+    pub fn tick(&mut self, x: &Lanes<N>, g: &Lanes<N>, k: &Lanes<N>) -> (Lanes<N>, Lanes<N>) {
+        let (mut low, mut band) = (Lanes::ZERO, Lanes::ZERO);
+        for i in 0..N {
+            let a1 = 1.0 / (1.0 + g[i] * (g[i] + k[i]));
+            let a2 = g[i] * a1;
+            let v3 = x[i] - self.ic2[i];
+            let v1 = a1 * self.ic1[i] + a2 * v3;
+            let v2 = self.ic2[i] + a2 * self.ic1[i] + g[i] * a2 * v3;
+            self.ic1[i] = 2.0 * v1 - self.ic1[i];
+            self.ic2[i] = 2.0 * v2 - self.ic2[i];
+            low[i] = v2;
+            band[i] = v1;
+        }
+        (low, band)
+    }
+
+    /// One lane alone, for filters in series. Returns `(low, band)`.
+    #[inline(always)]
+    pub fn tick_one(&mut self, i: usize, x: f32, g: f32, k: f32) -> (f32, f32) {
+        let a1 = 1.0 / (1.0 + g * (g + k));
+        let a2 = g * a1;
+        let v3 = x - self.ic2[i];
+        let v1 = a1 * self.ic1[i] + a2 * v3;
+        let v2 = self.ic2[i] + a2 * self.ic1[i] + g * a2 * v3;
+        self.ic1[i] = 2.0 * v1 - self.ic1[i];
+        self.ic2[i] = 2.0 * v2 - self.ic2[i];
+        (v2, v1)
+    }
+}
+
+/// The SVF's `g` for a cutoff, kept off Nyquist.
+#[inline]
+#[must_use]
+pub fn svf_g(hz: f32, sr: f32) -> f32 {
+    (PI * (hz / sr).clamp(1e-5, 0.47)).tan()
+}
+
+/// The coefficient of `y += c * (x - y)` with time constant `seconds`, updated at `rate` Hz.
+#[inline]
+#[must_use]
+pub fn one_pole(seconds: f32, rate: f32) -> f32 {
+    if seconds * rate < 0.05 {
+        1.0
+    } else {
+        1.0 - (-1.0 / (seconds * rate)).exp()
+    }
+}
+
+/// Transparent up to ±1, then bends toward ±2: keeps a lossless loop bounded without
+/// touching normal levels.
+#[inline(always)]
+#[must_use]
+pub fn soft_bound(v: f32) -> f32 {
+    let a = v.abs();
+    let over = (a - 1.0).max(0.0);
+    (a.min(1.0) + over / (1.0 + over)).copysign(v)
+}
+
+/// The feedback saturator of the delay engines: `x / (1 + |x|)`.
+#[inline(always)]
+#[must_use]
+pub fn soft_clip(v: f32) -> f32 {
+    v / (1.0 + v.abs())
+}
+
+/// `sin(TAU * turns)` for any `turns`, to about 4e-6. Vectorises.
+#[inline(always)]
+#[must_use]
+pub fn sin_turns(turns: f32) -> f32 {
+    let x = turns - 0.25;
+    let x = x - (x + 0.5).floor();
+    let y = (0.25 - x.abs()) * TAU;
+    let y2 = y * y;
+    y * (1.0
+        + y2 * (-1.0 / 6.0 + y2 * (1.0 / 120.0 + y2 * (-1.0 / 5040.0 + y2 * (1.0 / 362_880.0)))))
+}
+
+/// A first-order DC blocker around 10 Hz (20 Hz with `hz` = 20).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DcBlock {
+    x1: [f32; 2],
+    y1: [f32; 2],
+    r: f32,
+}
+
+impl DcBlock {
+    pub fn set(&mut self, hz: f32, sr: f32) {
+        self.r = 1.0 - TAU * hz / sr;
+    }
+
+    pub fn reset(&mut self) {
+        (self.x1, self.y1) = ([0.0; 2], [0.0; 2]);
+    }
+
+    #[inline(always)]
+    pub fn tick(&mut self, x: [f32; 2]) -> [f32; 2] {
+        for c in 0..2 {
+            self.y1[c] = x[c] - self.x1[c] + self.r * self.y1[c];
+            self.x1[c] = x[c];
+        }
+        self.y1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sine_is_close() {
+        for i in -2000..2000 {
+            let t = i as f32 / 700.0;
+            let exact = (f64::from(t) * std::f64::consts::TAU).sin() as f32;
+            assert!((sin_turns(t) - exact).abs() < 1.5e-5, "{t}");
+        }
+    }
+
+    #[test]
+    fn the_bound_is_transparent_then_bounded() {
+        assert_eq!(soft_bound(0.9), 0.9);
+        assert_eq!(soft_bound(-1.0), -1.0);
+        assert!(soft_bound(1e9) <= 2.0 && soft_bound(-1e9) >= -2.0);
+    }
+
+    #[test]
+    fn a_ramp_lands_on_its_target() {
+        let mut r = Ramp::<8>::default();
+        r.aim(&Lanes::splat(1.0), false);
+        (0..SUB_BLOCK).for_each(|_| r.tick());
+        assert!((r.now[7] - 1.0).abs() < 1e-5);
+    }
+}

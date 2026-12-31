@@ -1,0 +1,74 @@
+[workspace]
+resolver = "3"
+members = [".", "xtask"]
+
+[package]
+name = "array"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT OR Apache-2.0"
+description = "ARRAY: polyadic multi-cursor resynthesis, waveguide and spectral processor (CLAP / VST3 / AU)"
+repository = "https://github.com/zerosize-audio/array"
+publish = false
+
+[lib]
+name = "array"
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+# The maintained successor of nih-plug. The current UI kit is built for its egui adapter
+# (egui 0.37); move nice-plug-egui, egui and zerosize-ui together.
+nice-plug = { version = "0.4.2", features = ["assert_process_allocs"] }
+nice-plug-egui = "0.6"
+egui = { version = "0.37", default-features = false }
+# The Zerosize Audio UI kit. Cargo.lock has the commit; `cargo update -p zerosize-ui` moves it.
+zerosize-ui = { git = "https://github.com/zerosize-audio/ui", branch = "main" }
+zerosize-dialog = { git = "https://github.com/zerosize-audio/ui", branch = "main" }
+# zerosize-dialog leaves the choice of a Linux backend to the plugin.
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
+base64 = "0.22"
+parking_lot = "0.12"
+realfft = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+triple_buffer = "9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Exports the Audio Unit (v2) factory that wraps the CLAP entry point.
+clap-wrapper = { version = "0.18", default-features = false, features = ["auv2", "parallel"] }
+
+[dev-dependencies]
+nice-assert-no-alloc = "1"
+png = "0.17"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+float_cmp = "allow"
+many_single_char_names = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+similar_names = "allow"
+struct_excessive_bools = "allow"
+# Per-sample kernels must inline into the lane loops, or those do not vectorise.
+inline_always = "allow"
+# `f32::midpoint` computes in f64 to avoid an overflow that audio samples never reach.
+manual_midpoint = "allow"
+# Lane loops index several parallel arrays at once; iterator zips of five arrays read worse.
+needless_range_loop = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+# On current macOS dyld rejects a plugin dylib stripped by the system `strip`.
+strip = "none"
+
+# DSP tests render seconds of audio; unoptimised they take minutes.
+[profile.dev]
+opt-level = 2
+[profile.test]
+opt-level = 2

@@ -1,0 +1,239 @@
+//! A scene: everything a GRID cell stores and morphs, as plain copyable data.
+
+use super::cursor::{MAX_TAPS, SlotBank};
+use super::spec::{Engine, KNOBS, LatencyRegime, Source, Topology};
+
+pub const SLOTS: usize = 3;
+/// The latency of every spectral stage, and the plugin's in the SPECTRAL regime.
+pub const SPECTRAL_LATENCY: usize = 2048;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SlotScene {
+    pub engine: Engine,
+    pub on: bool,
+    pub source: Source,
+    /// Y and Z trade places on the pad.
+    pub swap: bool,
+    pub knobs: [f32; KNOBS],
+    pub mix: f32,
+    pub spread: f32,
+    pub bank: SlotBank,
+}
+
+impl SlotScene {
+    #[must_use]
+    pub fn new(engine: Engine) -> Self {
+        let axes = engine.axes();
+        let mut bank = SlotBank::default();
+        bank.x.0.fill(axes[0].default);
+        bank.y.0.fill(axes[1].default);
+        bank.z.0.fill(axes[2].default);
+        Self {
+            engine,
+            on: true,
+            source: Source::Main,
+            swap: false,
+            knobs: engine.default_knobs(),
+            mix: 1.0,
+            spread: 0.5,
+            bank,
+        }
+    }
+
+    /// Lanes in use, within what the engine can run.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.bank.active_count.min(self.engine.max_cursors())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scene {
+    pub topology: Topology,
+    pub feedback: f32,
+    pub slots: [SlotScene; SLOTS],
+}
+
+impl Default for Scene {
+    fn default() -> Self {
+        Self {
+            topology: Topology::Serial,
+            feedback: 0.3,
+            slots: [Engine::Reson, Engine::Tape, Engine::Space].map(SlotScene::new),
+        }
+    }
+}
+
+/// What cannot be morphed: a change needs the other voice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Structure {
+    pub topology: Topology,
+    pub engines: [Engine; SLOTS],
+    pub latency: LatencyPlan,
+}
+
+/// Which slots run their spectral form, and the delays that keep every path aligned.
+///
+/// The host is promised a constant latency, so a path may hold one spectral stage only: later
+/// slots on the same path fall back to their zero-latency form (CHISEL to MIN-PHASE, LORIS to
+/// GEN), and a path without one is padded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LatencyPlan {
+    pub spectral: [bool; SLOTS],
+    /// Delay of slot A's and slot B's output before they are summed (or B's and C's).
+    pub branch: [usize; 2],
+    /// Delay of the wet sum, up to the promised latency.
+    pub wet: usize,
+    /// What the host is told; the dry path is delayed by it.
+    pub total: usize,
+}
+
+impl LatencyPlan {
+    #[must_use]
+    pub fn new(regime: LatencyRegime, topology: Topology, wants: [bool; SLOTS]) -> Self {
+        if regime == LatencyRegime::Realtime {
+            return Self::default();
+        }
+        let [a, b, c] = wants;
+        let lat = |on: bool| if on { SPECTRAL_LATENCY } else { 0 };
+        let (spectral, branch, path) = match topology {
+            Topology::Serial => ([a, b && !a, c && !a && !b], [0, 0], lat(a || b || c)),
+            // The loop must stay short, or the feedback turns into a 43 ms echo; and one
+            // spectral stage inside it would smear itself on every pass.
+            Topology::FeedbackLoop => ([false; SLOTS], [0, 0], 0),
+            Topology::ParallelMerge | Topology::CrossExcite => {
+                // In CROSS_EXCITE B feeds A's side input before both are summed, so only one of
+                // the two may be late.
+                let b = b && !(topology == Topology::CrossExcite && a);
+                let sum = lat(a).max(lat(b));
+                (
+                    [a, b, c && sum == 0],
+                    [sum - lat(a), sum - lat(b)],
+                    sum.max(lat(c)),
+                )
+            }
+            Topology::SplitDual => {
+                let (b, c) = (b && !a, c && !a);
+                let sum = lat(b).max(lat(c));
+                ([a, b, c], [sum - lat(b), sum - lat(c)], lat(a) + sum)
+            }
+        };
+        Self {
+            spectral,
+            branch,
+            wet: SPECTRAL_LATENCY - path,
+            total: SPECTRAL_LATENCY,
+        }
+    }
+}
+
+impl Scene {
+    #[must_use]
+    pub fn structure(&self, regime: LatencyRegime) -> Structure {
+        let wants = std::array::from_fn(|s| {
+            let slot = &self.slots[s];
+            slot.engine.wants_spectral(&slot.knobs)
+        });
+        Structure {
+            topology: self.topology,
+            engines: std::array::from_fn(|s| self.slots[s].engine),
+            latency: LatencyPlan::new(regime, self.topology, wants),
+        }
+    }
+
+    /// Take over every field in which `live` differs from what it was at `last`.
+    ///
+    /// The audio thread keeps the scene it plays apart from the host's parameters, because a
+    /// GRID cell triggered by MIDI cannot write those. A control the user moves afterwards
+    /// still wins, one field at a time.
+    pub fn follow(&mut self, live: &Self, last: &Self) {
+        fn take<T: PartialEq + Copy>(mine: &mut T, live: T, last: T) {
+            if live != last {
+                *mine = live;
+            }
+        }
+        take(&mut self.topology, live.topology, last.topology);
+        take(&mut self.feedback, live.feedback, last.feedback);
+        for s in 0..SLOTS {
+            let (me, live, last) = (&mut self.slots[s], &live.slots[s], &last.slots[s]);
+            take(&mut me.engine, live.engine, last.engine);
+            take(&mut me.on, live.on, last.on);
+            take(&mut me.source, live.source, last.source);
+            take(&mut me.swap, live.swap, last.swap);
+            take(&mut me.mix, live.mix, last.mix);
+            take(&mut me.spread, live.spread, last.spread);
+            for k in 0..KNOBS {
+                take(&mut me.knobs[k], live.knobs[k], last.knobs[k]);
+            }
+            if live.bank != last.bank {
+                let (mine, live, last) = (&mut me.bank, &live.bank, &last.bank);
+                take(&mut mine.active_count, live.active_count, last.active_count);
+                for i in 0..MAX_TAPS {
+                    take(&mut mine.x[i], live.x[i], last.x[i]);
+                    take(&mut mine.y[i], live.y[i], last.y[i]);
+                    take(&mut mine.z[i], live.z[i], last.z[i]);
+                    take(&mut mine.flag[i], live.flag[i], last.flag[i]);
+                }
+            }
+        }
+    }
+}
+
+/// The curve of a morph: eases in and out.
+#[inline]
+#[must_use]
+pub fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_path_has_the_promised_latency() {
+        let topologies = [
+            Topology::Serial,
+            Topology::ParallelMerge,
+            Topology::SplitDual,
+            Topology::CrossExcite,
+            Topology::FeedbackLoop,
+        ];
+        for topology in topologies {
+            for bits in 0..8 {
+                let wants = [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0];
+                let p = LatencyPlan::new(LatencyRegime::Spectral, topology, wants);
+                let [a, b, c] = p.spectral.map(|s| if s { SPECTRAL_LATENCY } else { 0 });
+                let paths = match topology {
+                    Topology::Serial | Topology::FeedbackLoop => vec![a + b + c],
+                    Topology::ParallelMerge | Topology::CrossExcite => {
+                        vec![a + p.branch[0] + c, b + p.branch[1] + c]
+                    }
+                    Topology::SplitDual => vec![a + b + p.branch[0], a + c + p.branch[1]],
+                };
+                for path in paths {
+                    assert_eq!(path + p.wet, p.total, "{topology:?} {wants:?}");
+                }
+                assert_eq!(p.total, SPECTRAL_LATENCY);
+                assert!((0..3).all(|s| !p.spectral[s] || wants[s]));
+            }
+        }
+        let none = LatencyPlan::new(LatencyRegime::Realtime, Topology::Serial, [true; 3]);
+        assert_eq!(none, LatencyPlan::default());
+    }
+
+    #[test]
+    fn only_moved_controls_override_a_recalled_scene() {
+        let last = Scene::default();
+        let mut playing = last;
+        playing.slots[0].knobs = [0.9; KNOBS];
+        playing.slots[1].bank.x[3] = 0.77;
+        let mut live = last;
+        live.slots[0].knobs[2] = 0.25;
+        playing.follow(&live, &last);
+        assert_eq!(playing.slots[0].knobs[2], 0.25);
+        assert_eq!(playing.slots[0].knobs[1], 0.9);
+        assert_eq!(playing.slots[1].bank.x[3], 0.77);
+    }
+}
