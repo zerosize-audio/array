@@ -23,13 +23,17 @@ const RING: f32 = 9.0;
 const GRAB: f32 = 13.0;
 /// The strip of axis labels under the plane.
 const AXES_H: f32 = 28.0;
+/// Seconds in which a cursor on the rubber band covers most of the way.
+const ELASTIC: f32 = 0.7;
 /// One notch of the wheel, on Z.
 const NOTCH: f32 = 0.02;
 
 enum Drag {
-    /// The selected cursors and where they were, and how far the pointer has moved them.
+    /// The selected cursors and where they were, how far the pointer has gone, and how far
+    /// they have followed.
     Move {
         from: Vec<(usize, Point)>,
+        to: Vec2,
         by: Vec2,
     },
     Marquee {
@@ -105,7 +109,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     let engine = cx.engine(s);
     let tones = Tones::new(&cx.patch.scale, cx.patch.root, cx.now.chord);
     let top = at.with_max_y(at.top() + metrics::BUTTON_H);
-    tools(ui, cx, st, top, engine);
+    tools(ui, cx, st, top);
     let bottom = at.with_min_y(at.bottom() - metrics::BUTTON_H);
     distributors(ui, cx, st, bottom, engine, &tones);
     let canvas = Rect::from_min_max(
@@ -115,19 +119,16 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     plane(ui, cx, st, canvas, engine, &tones);
 }
 
-fn tools(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine) {
+/// What the cursors snap to, and which way round the plane is.
+fn tools(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     let s = st.slot;
     let shared = &cx.params.shared;
-    row(ui, at, 24.0, |ui| {
-        let mut swap = cx.patch.swap[s];
-        if ui.add(Capsule::new(&mut swap, "Y/Z")).changed() {
-            shared.edit(|p| p.swap[s] = swap);
-        }
+    row(ui, at, 28.0, |ui| {
         let now = SCALES.iter().position(|q| q.name == cx.patch.scale);
         let mut scale = now.unwrap_or(0) as i32;
         let name = |i: i32| SCALES[i as usize].name.to_owned();
         let quant = Stepper::new(&mut scale, 0..=SCALES.len() as i32 - 1)
-            .caption("QUANT")
+            .caption("SNAP TO")
             .format(&name)
             .style(Type::VALUE_SM)
             .list(SCALES.len());
@@ -146,32 +147,57 @@ fn tools(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine) {
             shared.edit(|p| p.root = root as u8);
         }
     });
-    let n = cx.patch.banks[s].active_count.min(engine.max_cursors());
-    let count = format!("{n} / {}", engine.max_cursors());
-    label(
-        ui,
-        at.right_center(),
-        Align2::RIGHT_CENTER,
-        &count,
-        Type::VALUE_SM,
-        cx.skin.ink_2(),
-    );
+    let mut swap = cx.patch.swap[s];
+    let w = Capsule::width_for(ui, "SWAP Y/Z");
+    let place = at.with_min_x(at.right() - w);
+    row(ui, place, 0.0, |ui| {
+        let resp = ui.add(Capsule::new(&mut swap, "SWAP Y/Z"));
+        if resp.hovered() {
+            st.info = "Shows the third axis up the side, and turns the second with the wheel.";
+        }
+        if resp.changed() {
+            shared.edit(|p| p.swap[s] = swap);
+        }
+    });
 }
 
+/// Ways to place all the cursors at once.
 fn distributors(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, tones: &Tones) {
     let s = st.slot;
     let shared = &cx.params.shared;
     row(ui, at, metrics::SPACE_2, |ui| {
-        for (name, how) in [
-            ("EVEN", Spread::Even),
-            ("HARM", Spread::Harmonic),
-            ("CHORD", Spread::Chord),
+        for (name, how, about) in [
+            (
+                "EVEN",
+                Spread::Even,
+                "Places the cursors at even distances along X.",
+            ),
+            (
+                "HARMONIC",
+                Spread::Harmonic,
+                "Places the cursors on the overtones of the lowest one.",
+            ),
+            (
+                "CHORD",
+                Spread::Chord,
+                "Places the cursors on the notes of the scale, or of the chord that is played.",
+            ),
         ] {
-            if ui.add(Button::new(name)).clicked() {
+            let resp = ui.add(Button::new(name));
+            if resp.hovered() {
+                st.info = about;
+            }
+            if resp.clicked() {
                 shared.edit(|p| distribute(&mut p.banks[s], engine, how, tones));
             }
         }
-        if ui.add(Button::new("RND")).clicked() {
+        ui.add_space(metrics::SPACE_2);
+        let random = ui.add(Button::new("RANDOM"));
+        if random.hovered() {
+            st.info =
+                "Moves every cursor and every knob that is not locked, as far as the slider says.";
+        }
+        if random.clicked() {
             let amount = st.amount;
             let rng = &mut st.rng;
             shared.edit(|p| scatter(&mut p.banks[s], engine, amount, tones, rng));
@@ -188,7 +214,7 @@ fn distributors(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, 
             }
         }
         ui.add_space(metrics::SPACE_3);
-        ui.add(zerosize_ui::AmountSlider::new(&mut st.amount).track(60.0));
+        ui.add(zerosize_ui::AmountSlider::new(&mut st.amount).track(38.0));
         st.amount = st.amount.max(0.1);
     });
 }
@@ -247,7 +273,21 @@ fn plane(ui: &mut Ui, cx: &Cx, st: &mut State, canvas: Rect, engine: Engine, ton
         tones,
     };
     drag(ui, cx, st, &resp, &hits);
+    let full = engine.max_cursors();
+    label(
+        ui,
+        field.right_bottom() + vec2(-14.0, -26.0),
+        Align2::RIGHT_CENTER,
+        &format!("{n} of {full}"),
+        TINY,
+        skin.ink_3(),
+    );
     if let Some(over) = resp.hover_pos().filter(|p| field.contains(*p)) {
+        st.info = if hits.hit(over).is_some() {
+            "Drag to move: Shift is fine, Alt keeps one axis, Ctrl or Cmd pulls on a rubber band. The wheel turns the third axis. Double-click removes."
+        } else {
+            "Click to add a cursor. Drag to select several."
+        };
         click(ui, cx, st, &resp, &hits, over);
         turn(ui, cx, st, &hits, over);
     }
@@ -273,6 +313,20 @@ fn plane(ui: &mut Ui, cx: &Cx, st: &mut State, canvas: Rect, engine: Engine, ton
             target(ui, cx, st, near, to);
         }
     }
+    pull(&clip, cx, st, &resp, &base);
+    axes(ui, cx, st, canvas.with_min_y(field.bottom()), engine, swap);
+}
+
+/// The rubber band or the box that is being drawn.
+fn pull(clip: &egui::Painter, cx: &Cx, st: &State, resp: &egui::Response, base: &[Pos2]) {
+    let skin = cx.skin;
+    if let Some(Drag::Move { from, to, by }) = &st.pad.drag
+        && (*to - *by).length() > 2.0
+        && let Some(end) = resp.interact_pointer_pos()
+        && let Some((i, _)) = from.first()
+    {
+        clip.line_segment([base[*i], end], Stroke::new(1.0_f32, skin.accent));
+    }
     if let Some(Drag::Marquee { from }) = st.pad.drag
         && let Some(to) = resp.interact_pointer_pos()
     {
@@ -284,7 +338,6 @@ fn plane(ui: &mut Ui, cx: &Cx, st: &mut State, canvas: Rect, engine: Engine, ton
             StrokeKind::Inside,
         );
     }
-    axes(ui, cx, st, canvas.with_min_y(field.bottom()), engine, swap);
 }
 
 /// Cursor `i` of slot `s` as it was put, and as it is heard, the way the pad shows them.
@@ -406,6 +459,7 @@ fn drag(ui: &Ui, cx: &Cx, st: &mut State, resp: &egui::Response, h: &Hits) {
                 .collect();
             Drag::Move {
                 from,
+                to: Vec2::ZERO,
                 by: Vec2::ZERO,
             }
         } else {
@@ -414,8 +468,15 @@ fn drag(ui: &Ui, cx: &Cx, st: &mut State, resp: &egui::Response, h: &Hits) {
     }
     if resp.dragged() {
         match &mut st.pad.drag {
-            Some(Drag::Move { from, by }) => {
-                *by += resp.drag_delta() * if shift { 0.1 } else { 1.0 };
+            Some(Drag::Move { from, to, by }) => {
+                *to += resp.drag_delta() * if shift { 0.1 } else { 1.0 };
+                let (elastic, dt) = ui.input(|i| (i.modifiers.command, i.stable_dt.min(0.1)));
+                *by = if elastic {
+                    // On a rubber band: they come after the pointer, slower the nearer they are.
+                    *by + (*to - *by) * (1.0 - (-dt / ELASTIC).exp())
+                } else {
+                    *to
+                };
                 let mut by = *by;
                 if alt {
                     // Along the axis it has moved further on.
@@ -563,6 +624,7 @@ fn axes(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, swap: bo
         .hline(at.x_range(), at.top(), Stroke::new(1.0_f32, cx.skin.line()));
     let several = cx.patch.banks[s].active_count > 1;
     let lane = st.pad.single().filter(|_| several);
+    let style = Type::VALUE_SM.sized(12.0);
     let mut cells = vec![Target::X, Target::Y, Target::Z];
     if swap {
         cells.swap(1, 2);
@@ -582,7 +644,7 @@ fn axes(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, swap: bo
             lane,
         };
         let resp = ui.interact(r, ui.scope_id().with(("axis", k)), Sense::click());
-        let letter = ["X", "Y", "Z", "R-CLICK"][k];
+        let letter = ["X", "Y", "Z", ""][k];
         let text = match cx.spec(to) {
             // One cursor's value, or what the axis spans.
             Some(spec) if lane.is_some() || !several => {
@@ -597,7 +659,7 @@ fn axes(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, swap: bo
             pos2(x, r.center().y),
             Align2::LEFT_CENTER,
             letter,
-            TINY,
+            style,
             cx.skin.ink_3(),
         );
         let color = if st.focus == to {
@@ -607,18 +669,22 @@ fn axes(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, swap: bo
         } else {
             cx.skin.ink_2()
         };
-        let indent = if k == 3 { 62.0 } else { 14.0 };
+        let indent = if k == 3 { 0.0 } else { 16.0 };
         clipped(
             ui,
             pos2(x + indent, r.center().y),
             w - indent - 18.0,
             &text,
-            Type {
-                tracking: 0.0,
-                ..TINY
-            },
+            style,
             color,
         );
+        if resp.hovered() {
+            st.info = if t == Target::Flag {
+                "Right-click a cursor to freeze it. Drop a source here to freeze them with it."
+            } else {
+                "Click to see what moves it, double-click to type a value or a formula."
+            };
+        }
         if resp.double_clicked() {
             st.typed = Typed::open(cx, to, r);
         }

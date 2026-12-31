@@ -12,7 +12,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use headless::Rig;
 
 /// The plane of the pad: the canvas without the axis strip and the margin.
-const PLANE: Rect = Rect::from_min_max(pos2(54.0, 182.0), pos2(626.0, 482.0));
+const PLANE: Rect = Rect::from_min_max(pos2(54.0, 252.0), pos2(626.0, 578.0));
 
 struct Desk {
     rig: Rig,
@@ -145,10 +145,21 @@ impl Desk {
     /// The centre of a knob of the 2x5 grid.
     fn knob(i: usize) -> Pos2 {
         pos2(
-            664.0 + 115.2 * (i % 5) as f32 + 57.6,
-            176.0 + 122.0 * (i / 5) as f32 + 44.0,
+            680.0 + 112.0 * (i % 5) as f32 + 56.0,
+            248.0 + 128.0 * (i / 5) as f32 + 44.0,
         )
     }
+}
+
+/// The chips of two sources, and the RANDOM button.
+const FLUX: Pos2 = pos2(964.0, 716.0);
+const AGITATE_2: Pos2 = pos2(626.0, 716.0);
+const RANDOM: Pos2 = pos2(400.0, 646.0);
+const UNDO: Pos2 = pos2(977.0, 30.0);
+
+/// The middle of a snapshot in the header; 32 further down is the slider.
+fn snap(i: usize) -> Pos2 {
+    pos2(429.0 + 40.0 * i as f32, 21.0)
 }
 
 /// Where the first cursor of INIT is.
@@ -164,7 +175,7 @@ fn clicks_add_and_double_clicks_remove_cursors() {
     assert_eq!(d.count(), start + 1);
     let [x, y, _] = d.cursor(start);
     assert!(
-        (x - 40.0 / 572.0).abs() < 0.01 && (y - 0.9).abs() < 0.01,
+        (x - 40.0 / 572.0).abs() < 0.01 && (y - (1.0 - 30.0 / PLANE.height())).abs() < 0.01,
         "{x} {y}"
     );
     d.double_click(d.place(start));
@@ -189,7 +200,7 @@ fn drags_move_a_cursor_finely_or_along_one_axis() {
     d.preset("TAPE CHOIR");
     let from = d.place(0);
     let [x, y, z] = d.cursor(0);
-    d.drag(from, from + vec2(57.2, -30.0));
+    d.drag(from, from + vec2(57.2, -0.1 * PLANE.height()));
     let [x1, y1, z1] = d.cursor(0);
     assert!((x1 - x - 0.1).abs() < 0.01 && (y1 - y - 0.1).abs() < 0.01 && z1 == z);
 
@@ -233,11 +244,11 @@ fn a_box_selects_cursors_that_move_and_turn_together() {
 #[test]
 fn a_modulator_drops_onto_a_knob_more_than_once() {
     let mut d = Desk::new();
-    let flux = pos2(1000.0, 670.0);
+    let flux = FLUX;
     d.drag(flux, Desk::knob(1));
     d.drag(flux, Desk::knob(1));
     // On nothing, nothing.
-    d.drag(flux, pos2(700.0, 590.0));
+    d.drag(flux, pos2(660.0, 850.0));
     let c = d.rig.params.shared.read(|p| p.mods.connections.clone());
     assert_eq!(c.len(), 2, "{c:?}");
     assert!(c.iter().all(|c| c.from == Origin::Flux && c.to == KNOB(1)));
@@ -291,7 +302,7 @@ fn a_locked_knob_is_left_alone_by_rnd() {
         slot.knobs.iter().map(|k| k.value.value()).collect()
     };
     let before = knobs(&d);
-    d.click(pos2(336.0, 550.0));
+    d.click(RANDOM);
     let after = knobs(&d);
     assert_eq!(before[0], after[0]);
     assert_ne!(before[1..], after[1..]);
@@ -301,7 +312,7 @@ fn a_locked_knob_is_left_alone_by_rnd() {
 fn cells_store_and_recall_a_scene() {
     let mut d = Desk::new();
     d.preset("GLASS SWARM");
-    let snap = pos2(422.0, 40.0);
+    let snap = snap(0);
     d.click(snap);
     let stored = d
         .rig
@@ -335,4 +346,94 @@ fn cells_store_and_recall_a_scene() {
     d.rig.run(&vec![[0.0; 2]; 72_000]);
     let now = d.rig.params.shared.telemetry();
     assert!((now.slots[0].frame.x[0] - to).abs() < 0.02 && now.progress.is_none());
+}
+
+#[test]
+fn undo_takes_back_one_gesture_at_a_time() {
+    let mut d = Desk::new();
+    let settle = |d: &mut Desk| {
+        d.wait();
+        d.frame(vec![]);
+    };
+    let start = d.count();
+    let [x, ..] = d.cursor(0);
+    d.click(PLANE.min + vec2(40.0, 30.0));
+    settle(&mut d);
+    let from = d.place(0);
+    d.drag(from, from + vec2(50.0, 0.0));
+    settle(&mut d);
+    assert!(d.cursor(0)[0] > x + 0.05);
+    // By the button, and by the key.
+    d.click(UNDO);
+    settle(&mut d);
+    assert_eq!((d.cursor(0)[0], d.count()), (x, start + 1));
+    d.modifiers = Modifiers::COMMAND;
+    d.key(Key::Z);
+    settle(&mut d);
+    assert_eq!(d.count(), start);
+    d.modifiers = Modifiers::COMMAND | Modifiers::SHIFT;
+    d.key(Key::Z);
+    settle(&mut d);
+    assert_eq!(d.count(), start + 1);
+    d.modifiers = Modifiers::NONE;
+    // What the host moves is not the editor's to take back.
+    let param = &d.rig.params.slots[0].knobs[0].value;
+    d.rig.gui.param_setter().set_parameter(param, 0.77);
+    settle(&mut d);
+    d.click(UNDO);
+    settle(&mut d);
+    assert_eq!(d.count(), start);
+}
+
+#[test]
+fn a_slider_morphs_between_snapshots() {
+    let mut d = Desk::new();
+    let start = d.cursor(0)[0];
+    d.click(snap(0));
+    d.wait();
+    let from = d.place(0);
+    d.drag(from, from + vec2(-0.2 * PLANE.width(), 0.0));
+    let end = d.cursor(0)[0];
+    d.click(snap(1));
+    d.wait();
+    let down = vec2(0.0, 27.0);
+    d.drag(snap(0) + down, (snap(0) + down).lerp(snap(1) + down, 0.5));
+    let mid = d.cursor(0)[0];
+    assert!(
+        (mid - (start + end) / 2.0).abs() < 0.02,
+        "{start} {mid} {end}"
+    );
+}
+
+#[test]
+fn a_cursor_on_the_rubber_band_comes_after_the_pointer() {
+    let mut d = Desk::new();
+    let [x, ..] = d.cursor(0);
+    d.modifiers = Modifiers::COMMAND;
+    let from = d.place(0);
+    let to = from - vec2(0.4 * PLANE.width(), 0.0);
+    d.frame(vec![Event::PointerMoved(from)]);
+    d.button(from, PointerButton::Primary, true);
+    d.frame(vec![Event::PointerMoved(to)]);
+    let near = d.cursor(0)[0];
+    assert!((x - 0.15..x).contains(&near), "{near}");
+    for _ in 0..200 {
+        d.frame(vec![]);
+    }
+    assert!((d.cursor(0)[0] - (x - 0.4)).abs() < 0.02);
+}
+
+#[test]
+fn a_source_connects_by_clicks_alone() {
+    let mut d = Desk::new();
+    // Its page, CONNECT TO, and the knob.
+    d.click(AGITATE_2);
+    d.wait();
+    d.click(pos2(490.0, 590.0));
+    d.wait();
+    d.click(Desk::knob(1));
+    d.frame(vec![]);
+    let c = d.rig.params.shared.read(|p| p.mods.connections.clone());
+    assert_eq!(c.len(), 1, "{c:?}");
+    assert_eq!((c[0].from, c[0].to), (Origin::Agitate(1), KNOB(1)));
 }

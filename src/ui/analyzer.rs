@@ -1,12 +1,11 @@
 //! ANALYZER: the spectrum of what comes in and goes out, and the levels.
 
-use egui::{Align2, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
 use realfft::num_complex::Complex32;
-use zerosize_ui::{Type, translucent};
+use zerosize_ui::{Type, metrics, translucent};
 
 use super::State;
-use super::control::{Cx, TINY, label, outline};
-use super::mod_dock::listen;
+use super::control::{Cx, TINY, label};
 use super::pad_2d::under;
 use crate::dsp::ring::SharedRing;
 use crate::dsp::stft::{Fft, hann};
@@ -85,8 +84,9 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         st.analyzer.update(1, &rings.resample);
     }
     let skin = cx.skin;
-    let plot = at.with_max_x(at.right() - 268.0 - 12.0 - 180.0);
-    outline(ui, plot, skin.line());
+    let plot = at.with_max_y(at.bottom() - 96.0);
+    let corner = CornerRadius::same(metrics::RADIUS_LG);
+    ui.painter().rect_filled(plot, corner, skin.well());
     let inner = plot.shrink2(vec2(10.0, 18.0));
     let place = |x: f32, db: f32| {
         pos2(
@@ -162,75 +162,55 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         skin.accent,
     );
 
-    levels(
-        ui,
-        cx,
-        Rect::from_min_size(
-            pos2(plot.right() + 12.0, at.top()),
-            vec2(168.0, at.height()),
-        ),
-    );
-    let extract = at.with_min_x(at.right() - 268.0);
-    outline(ui, extract, skin.line());
-    listen(ui, cx, st, extract.shrink2(vec2(14.0, 10.0)));
+    levels(ui, cx, at.with_min_y(plot.bottom() + 28.0));
 }
 
+/// The three levels with their meters, the latency, and how each slot runs.
 fn levels(ui: &Ui, cx: &Cx, at: Rect) {
     let skin = cx.skin;
-    outline(ui, at, skin.line());
-    let r = at.shrink2(vec2(14.0, 14.0));
-    let mut y = r.top() + 6.0;
-    let mut line = |name: &str, value: &str, accent: bool| {
-        label(
-            ui,
-            pos2(r.left(), y),
-            Align2::LEFT_CENTER,
-            name,
-            TINY,
-            skin.ink_2(),
-        );
-        let color = if accent { skin.accent } else { skin.ink };
-        label(
-            ui,
-            pos2(r.right(), y),
-            Align2::RIGHT_CENTER,
-            value,
-            Type::VALUE_SM,
-            color,
-        );
-        y += 26.0;
+    let w = at.width() / 7.0;
+    let mut i = 0;
+    let mut cell = |name: &str, value: &str, level: Option<f32>, over: bool| {
+        let x = at.left() + w * i as f32;
+        i += 1;
+        for (y, text, style, color) in [
+            (6.0, name, Type::SUBLABEL, skin.ink_2()),
+            (
+                30.0,
+                value,
+                Type::READOUT,
+                if over { skin.danger } else { skin.ink },
+            ),
+        ] {
+            let at = pos2(x, at.top() + y);
+            label(ui, at, Align2::LEFT_CENTER, text, style, color);
+        }
+        if let Some(v) = level {
+            let track = Rect::from_min_size(pos2(x, at.top() + 50.0), vec2(w - 40.0, 2.0));
+            ui.painter().rect_filled(track, 0.0, skin.line());
+            let lit = track.with_max_x(track.left() + track.width() * v);
+            ui.painter().rect_filled(lit, 0.0, skin.ink_2());
+        }
     };
-    let mut meters = Vec::with_capacity(cx.now.levels.len());
-    for (name, v) in ["IN", "SIDE", "OUT"].into_iter().zip(cx.now.levels) {
+    for (name, v) in ["IN", "SIDECHAIN", "OUT"].into_iter().zip(cx.now.levels) {
         let db = 20.0 * v.max(1e-6).log10();
         let text = if db < -90.0 {
             "-inf dB".to_owned()
         } else {
             format!("{db:.1} dB")
         };
-        line(name, &text, db > 0.0);
-        meters.push(((db + 60.0) / 60.0).clamp(0.0, 1.0));
+        // The last 60 dB.
+        let level = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+        cell(name, &text, Some(level), db > 0.0);
     }
-    let regime = cx.params.regime.value();
-    line(
-        "LATENCY",
-        &format!("{} smp", Processor::latency(regime)),
-        false,
-    );
+    let samples = Processor::latency(cx.params.regime.value());
+    cell("LATENCY", &format!("{samples} smp"), None, false);
     for (name, view) in SLOT_NAMES.into_iter().zip(&cx.now.slots) {
         let path = match (view.on, view.spectral) {
             (false, _) => "OFF",
             (_, true) => "SPECTRAL",
             _ => "DIRECT",
         };
-        line(name, path, false);
-    }
-    // The last 60 dB, under each level.
-    for (i, v) in meters.into_iter().enumerate() {
-        let y = r.top() + 6.0 + 26.0 * i as f32 + 12.0;
-        let track = Rect::from_x_y_ranges(r.x_range(), y..=y + 2.0);
-        ui.painter().rect_filled(track, 0.0, skin.line());
-        let lit = track.with_max_x(track.left() + track.width() * v);
-        ui.painter().rect_filled(lit, 0.0, skin.ink_2());
+        cell(&format!("SLOT {name}"), path, None, false);
     }
 }

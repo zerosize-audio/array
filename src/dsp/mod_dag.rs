@@ -196,7 +196,7 @@ impl Origin {
             Self::Velocity => "VEL".into(),
             Self::Pressure => "PRESS".into(),
             Self::Slide => "SLIDE".into(),
-            Self::Control(i) => format!("M{}", i + 1),
+            Self::Control(i) => format!("MACRO {}", i + 1),
             Self::Agitate(i) => format!("AGITATE {}", i + 1),
             Self::Peak(i) => format!("PEAK {}", i + 1),
         }

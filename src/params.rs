@@ -278,9 +278,18 @@ impl ArrayParams {
         &self.shared.rings
     }
 
-    /// The whole sound as it is now.
+    /// The whole sound as it is now, with a frozen capture.
     #[must_use]
     pub fn preset(&self) -> Preset {
+        Preset {
+            capture: Capture::of(&self.shared.rings.resample),
+            ..self.sound()
+        }
+    }
+
+    /// The whole sound but for the capture, which takes long to encode.
+    #[must_use]
+    pub fn sound(&self) -> Preset {
         let patch = self.shared.read(Patch::clone);
         let live = self.live(&Package::from(&patch));
         Preset {
@@ -299,7 +308,6 @@ impl ArrayParams {
             listen: live.listen,
             mods: patch.mods,
             grid: patch.grid,
-            capture: Capture::of(&self.shared.rings.resample),
             ..Preset::default()
         }
     }
@@ -320,8 +328,20 @@ impl ArrayParams {
         }
     }
 
-    /// Load a preset.
-    pub fn apply(&self, set: &ParamSetter, preset: Preset) {
+    /// Go back to an earlier [`sound`](Self::sound) of this project. The capture stays.
+    pub fn restore(&self, set: &ParamSetter, sound: &Preset) {
+        self.apply_values(set, sound);
+        self.shared.edit(|p| {
+            p.name.clone_from(&sound.name);
+            p.banks = sound.scene.slots.map(|s| s.bank);
+            p.swap = sound.scene.slots.map(|s| s.swap);
+            p.mods.clone_from(&sound.mods);
+            p.grid.clone_from(&sound.grid);
+        });
+    }
+
+    /// Set the host's parameters to those of a preset.
+    fn apply_values(&self, set: &ParamSetter, preset: &Preset) {
         self.apply_scene(set, &preset.scene);
         for (p, values) in self.macros.iter().zip(preset.macros) {
             for (p, v) in p.all().into_iter().zip(values) {
@@ -337,6 +357,11 @@ impl ArrayParams {
         gesture(set, &self.glide, preset.glide);
         gesture(set, &self.regime, preset.regime);
         gesture(set, &self.listen, preset.listen);
+    }
+
+    /// Load a preset.
+    pub fn apply(&self, set: &ParamSetter, preset: Preset) {
+        self.apply_values(set, &preset);
         // How the user works stays; what is heard is replaced.
         let own = self.shared.read(|p| Patch {
             scale: p.scale.clone(),

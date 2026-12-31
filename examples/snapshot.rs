@@ -38,11 +38,11 @@ fn main() {
     // One preset, page and slot per picture; together they show every engine and page.
     let shots = [
         ("glass", 1, 0, 0),
-        ("tape", 2, 1, 0),
-        ("grain", 3, 2, 0),
-        ("canon", 3, 0, 0),
+        ("tape", 2, 2, 0),
+        ("grain", 3, 3, 0),
+        ("canon", 3, 1, 0),
         ("chisel", 4, 0, 0),
-        ("space", 5, 3, 2),
+        ("space", 5, 4, 2),
         ("loris", 6, 0, 1),
     ];
     for (name, preset, tab, slot) in shots {

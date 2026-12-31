@@ -5,16 +5,20 @@ mod analyzer;
 mod control;
 mod files;
 mod grid_view;
-mod mod_dock;
+mod history;
+mod modulation;
 mod pad_2d;
+mod route;
 pub mod scales;
 mod setup;
 mod slot_panel;
+mod snaps;
+mod sources;
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use egui::{Align2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::ResizeHint;
 use nice_plug::editor::dpi::PhysicalSize;
@@ -22,19 +26,18 @@ use nice_plug_egui::{
     EguiEditor, EguiEditorState, EguiNiceSettings, Frame, NiceEguiApp, RepaintNotifier, baseview,
     create_egui_editor,
 };
-use zerosize_ui::{Capsule, Header, Skin, Spread, Stepper, TabBar, Type, metrics, window};
+use zerosize_ui::{Button, Capsule, Header, Skin, Spread, Stepper, TabBar, Type, metrics, window};
 
 use crate::dsp::cursor::Rng;
-use crate::dsp::mod_dag::{Dest, MODS, Origin, Target, control as macros};
-use crate::dsp::scene::SLOTS;
-use crate::dsp::spec::Topology;
-use crate::params::{ArrayParams, GAIN, GLIDE, SLOT_NAMES, UNIT, gesture};
+use crate::dsp::mod_dag::{Dest, Origin, Target};
+use crate::params::{ArrayParams, GAIN, UNIT};
 use crate::presets::FACTORY;
 use crate::state::Patch;
 use analyzer::Analyzer;
-use control::{Cx, TINY, Typed, choice, label, mini, pill, row, stepper};
+use control::{Cx, TINY, Typed, prose, rule, stepper};
 use files::{Done, Job};
-use mod_dock::Traces;
+use history::History;
+use modulation::Traces;
 use pad_2d::Pad;
 
 /// Pine and rose: no other instrument of the family looks like this.
@@ -48,18 +51,34 @@ const NOTE_SECONDS: f64 = 2.5;
 /// A recall that the audio thread has not confirmed by then never will be: it is not running.
 const RECALL_SECONDS: f64 = 1.0;
 
-pub const TABS: [&str; 4] = ["MOD", "GRID", "ANALYZER", "SETUP"];
+pub const TABS: [&str; 5] = ["SOUND", "MODULATION", "GRID", "ANALYZER", "SETUP"];
+const SOUND: usize = 0;
+const MODULATION: usize = 1;
+const GRID: usize = 2;
+const ANALYZER: usize = 3;
 
 /// What the editor remembers between frames.
 struct State {
     tab: usize,
     slot: usize,
-    /// The modulator kind in the dock.
-    kind: usize,
-    /// The control the inspector shows.
+    /// The source that MODULATION shows.
+    source: Origin,
+    /// The control whose sources are listed.
     focus: Dest,
     /// A modulator on its way to a control, and where it may land in this frame.
     carry: Option<Origin>,
+    /// It was picked up with a click: the next one puts it down.
+    armed: bool,
+    /// That was in this frame, whose release belongs to that click.
+    picked: bool,
+    /// The source under the pointer, in this frame and in the last.
+    lit: Option<Origin>,
+    hot: Option<Origin>,
+    /// What the line at the bottom says.
+    info: &'static str,
+    history: History,
+    /// Where the morph slider was left.
+    morph: Option<f32>,
     targets: Vec<(Rect, Origin, Dest)>,
     typed: Option<Typed>,
     pad: Pad,
@@ -85,9 +104,16 @@ impl Default for State {
         Self {
             tab: 0,
             slot: 0,
-            kind: 0,
+            source: Origin::Control(0),
             focus: Dest::slot(0, Target::Knob(0)),
             carry: None,
+            armed: false,
+            picked: false,
+            lit: None,
+            hot: None,
+            info: "",
+            history: History::default(),
+            morph: None,
             targets: Vec::new(),
             typed: None,
             pad: Pad::default(),
@@ -110,6 +136,17 @@ impl State {
     }
 }
 
+/// The control of `slot` to begin with: one that something moves, if there is one.
+fn first(patch: &Patch, slot: usize) -> Dest {
+    let here = |to: &Dest| matches!(to, Dest::Slot { slot: s, .. } if usize::from(*s) == slot);
+    let mods = &patch.mods;
+    let wired = mods.connections.iter().map(|c| c.to);
+    wired
+        .chain(mods.expressions.iter().map(|e| e.to))
+        .find(here)
+        .unwrap_or(Dest::slot(slot, Target::Knob(0)))
+}
+
 /// The page, apart from the window it is in.
 pub struct View {
     params: Arc<ArrayParams>,
@@ -129,7 +166,7 @@ impl View {
     pub fn open(&mut self, tab: usize, slot: usize) {
         self.state.tab = tab;
         self.state.slot = slot;
-        self.state.focus = Dest::slot(slot, Target::Knob(0));
+        self.state.focus = self.params.shared.read(|p| first(p, slot));
     }
 
     /// Draw one frame on a [`DESIGN`]-sized area and act on its input.
@@ -145,28 +182,31 @@ impl View {
         };
         let st = &mut self.state;
         catch_up(ui, &cx, st);
+        history::keys(ui, &cx, st);
+        st.hot = st.lit.take();
+        st.info = "";
 
         let screen = ui.max_rect();
         let at = |x: f32, y: f32, w: f32, h: f32| {
             Rect::from_min_size(screen.min + vec2(x, y), vec2(w, h))
         };
         header(
-            &mut child(ui, at(10.0, 10.0, 1260.0, metrics::HEADER_H)),
+            &mut child(ui, at(0.0, 0.0, 1280.0, metrics::HEADER_H)),
             &cx,
             st,
         );
-        strip(ui, &cx, st, at(40.0, 76.0, 1200.0, metrics::BUTTON_H));
-        pad_2d::show(ui, &cx, st, at(40.0, 124.0, 600.0, 444.0));
-        slot_panel::show(ui, &cx, st, at(664.0, 124.0, 576.0, 444.0));
-        let dock = at(40.0, 584.0, 1200.0, 286.0);
+        let page = at(40.0, 84.0, 1200.0, 734.0);
+        st.traces.push(&cx);
         match st.tab {
-            0 => mod_dock::show(ui, &cx, st, dock),
-            1 => grid_view::show(ui, &cx, st, dock),
-            2 => analyzer::show(ui, &cx, st, dock),
-            _ => setup::show(ui, &cx, st, dock),
+            SOUND => sound(ui, &cx, st, page),
+            MODULATION => modulation::show(ui, &cx, st, page),
+            GRID => grid_view::show(ui, &cx, st, page),
+            ANALYZER => analyzer::show(ui, &cx, st, page),
+            _ => setup::show(ui, &cx, st, page),
         }
+        info(ui, &cx, st, at(40.0, 838.0, 1200.0, 24.0));
         let bar = at(10.0, 960.0 - metrics::TABBAR_H, 1260.0, metrics::TABBAR_H);
-        child(ui, bar).add(TabBar::new(&mut st.tab, &TABS).spread(Spread::Cells));
+        child(ui, bar).add(TabBar::new(&mut st.tab, &TABS).spread(Spread::Edges));
 
         // Last, because it lies over the page.
         if let Some(mut typed) = st.typed.take()
@@ -175,6 +215,7 @@ impl View {
             st.typed = Some(typed);
         }
         control::finish_carry(ui, &cx, st);
+        st.history.follow(ui, &cx);
         note(ui, &cx, st);
     }
 }
@@ -209,7 +250,10 @@ fn catch_up(ui: &Ui, cx: &Cx, st: &mut State) {
         match done {
             Done::Nothing => {}
             Done::Say(text) => st.say(ui, text),
-            Done::Preset(p) => cx.params.apply(&cx.set, *p),
+            Done::Preset(p) => {
+                st.history.begin(time);
+                cx.params.apply(&cx.set, *p);
+            }
             Done::Audio(frames, sr) => {
                 cx.params.rings().resample.restore(&frames, sr as f32);
                 st.say(ui, "LOADED INTO THE CAPTURE".to_owned());
@@ -220,26 +264,40 @@ fn catch_up(ui: &Ui, cx: &Cx, st: &mut State) {
 
 fn header(ui: &mut Ui, cx: &Cx, st: &mut State) {
     let p = cx.params;
+    let can = st.history.can();
+    let mut undo = None;
+    let mut told = "";
     Header::new("ARRAY").show(
         ui,
         |ui| {
-            ui.spacing_mut().item_spacing.x = 26.0;
             presets(ui, cx);
-            row_of_snaps(ui, cx, st);
-            stepper(ui, &cx.set, &p.glide, &GLIDE, "GLIDE");
+            snaps::show(ui, cx, st);
             stepper(ui, &cx.set, &p.mix, &UNIT, "MIX");
             stepper(ui, &cx.set, &p.gain, &GAIN, "OUT");
         },
         |ui| {
             let mut frozen = p.rings().resample.is_frozen();
-            let capture = ui
-                .add(Capsule::new(&mut frozen, "CAPTURE"))
-                .on_hover_text("Freeze the last 30 s of output, to resample and to save");
+            let capture = ui.add(Capsule::new(&mut frozen, "CAPTURE"));
+            if capture.hovered() {
+                told = "Freezes the last 30 seconds of output for slots that hear RESAMPLE. GRID shows it and saves it.";
+            }
             if capture.changed() {
                 p.shared.set_capture(frozen);
             }
+            for (name, forward) in [("REDO", true), ("UNDO", false)] {
+                let button = ui.add_enabled(can[usize::from(forward)], Button::new(name));
+                if button.clicked() {
+                    undo = Some(forward);
+                }
+            }
         },
     );
+    if !told.is_empty() {
+        st.info = told;
+    }
+    if let Some(forward) = undo {
+        history::step(cx, st, forward);
+    }
 }
 
 fn presets(ui: &mut Ui, cx: &Cx) {
@@ -263,108 +321,41 @@ fn presets(ui: &mut Ui, cx: &Cx) {
     }
 }
 
-/// The first four cells of GRID, at hand on every page.
-fn row_of_snaps(ui: &mut Ui, cx: &Cx, st: &mut State) {
-    const SIDE: f32 = 28.0;
-    let (r, _) = ui.allocate_exact_size(vec2(4.0 * SIDE + 3.0 * 6.0, SIDE), Sense::hover());
-    for i in 0..4 {
-        let min = r.min + vec2((SIDE + 6.0) * i as f32, 0.0);
-        let r = Rect::from_min_size(min, vec2(SIDE, SIDE));
-        grid_view::cell(ui, cx, st, r, i, false);
-    }
-}
-
-/// The route, the slots and the macros.
-fn strip(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
-    let p = cx.params;
-    row(ui, at, 20.0, |ui| {
-        choice(ui, &cx.set, &p.topology, "TOPO");
-        if p.topology.value() == Topology::FeedbackLoop {
-            stepper(ui, &cx.set, &p.feedback, &UNIT, "LOOP");
-        }
-    });
-    let tab_w = 134.0;
-    let left = at.left() + 392.0;
-    for s in 0..SLOTS {
-        let r = Rect::from_min_size(
-            pos2(left + (tab_w + 8.0) * s as f32, at.top()),
-            vec2(tab_w, at.height()),
-        );
-        slot_tab(ui, cx, st, r, s);
-    }
-    let mut x = left + (tab_w + 8.0) * SLOTS as f32 + 20.0;
-    let w = (at.right() - x) / MODS as f32;
-    for m in 0..MODS {
-        let index = m as u8;
-        let to = Dest::Control {
-            index,
-            param: macros::VALUE as u8,
-        };
-        mini(ui, cx, st, pos2(x + 12.0, at.center().y), to);
-        let handle = Rect::from_center_size(pos2(x + 56.0, at.center().y), vec2(50.0, 22.0));
-        pill(
-            ui,
-            cx,
-            st,
-            handle,
-            Origin::Control(index),
-            &format!("M{}", m + 1),
-        );
-        x += w;
-    }
-}
-
-fn slot_tab(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, s: usize) {
-    let resp = ui.interact(r, ui.scope_id().with(("slot", s)), Sense::click());
-    if resp.clicked() && st.slot != s {
-        st.slot = s;
-        st.focus = Dest::slot(s, Target::Knob(0));
-    }
-    let on = cx.params.slots[s].on.value();
-    let shown = st.slot == s;
-    let border = match (shown, resp.hovered()) {
-        (true, _) => cx.skin.accent,
-        (_, true) => cx.skin.ink,
-        _ => cx.skin.line_hi(),
-    };
-    ui.painter().rect_stroke(
-        r,
-        egui::CornerRadius::same(metrics::RADIUS_LG),
-        Stroke::new(1.0_f32, border),
-        StrokeKind::Inside,
-    );
-    let led = pos2(r.left() + 14.0, r.center().y);
-    let lit = if on {
-        cx.skin.accent
-    } else {
-        cx.skin.ink_off()
-    };
-    ui.painter().circle_filled(led, 3.5, lit);
-    // The lamp switches the slot; the rest shows it.
-    let lamp = Rect::from_center_size(led, vec2(24.0, r.height()));
-    if ui
-        .interact(lamp, ui.scope_id().with(("lamp", s)), Sense::click())
-        .clicked()
-    {
-        gesture(&cx.set, &cx.params.slots[s].on, !on);
-    }
-    let text = format!("{} {}", SLOT_NAMES[s], cx.engine(s).name());
-    let color = match (shown, on) {
-        (true, _) => cx.skin.ink,
-        (_, true) => cx.skin.ink_2(),
-        _ => cx.skin.ink_3(),
-    };
-    label(
+/// The page on which a sound is made: its path, one slot of it, and what can move it.
+fn sound(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
+    let part =
+        |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(at.min + vec2(x, y), vec2(w, h));
+    let (left, gap) = (600.0, 40.0);
+    let right = at.width() - left - gap;
+    route::show(
         ui,
-        pos2(led.x + 14.0, r.center().y),
-        Align2::LEFT_CENTER,
-        &text,
-        Type::VALUE_SM,
-        color,
+        cx,
+        st,
+        part(0.0, 0.0, left, 80.0),
+        part(left + gap, 0.0, right, 80.0),
     );
+    rule(ui, cx, at.x_range(), at.top() + 94.0);
+    pad_2d::show(ui, cx, st, part(0.0, 110.0, left, 470.0));
+    slot_panel::show(ui, cx, st, part(left + gap, 110.0, right, 470.0));
+    rule(ui, cx, at.x_range(), at.top() + 594.0);
+    sources::show(ui, cx, st, part(0.0, 610.0, at.width(), 112.0));
 }
 
-/// The passing message, over the lower edge of the dock.
+/// What can be done with the thing under the pointer.
+fn info(ui: &Ui, cx: &Cx, st: &State, at: Rect) {
+    let text = match st.carry {
+        Some(_) if st.armed => {
+            "Click a knob, an axis or a cursor to connect it. Escape puts it back."
+        }
+        Some(_) => "Let go over a knob, an axis or a cursor. With Ctrl or Cmd it starts at 0 %.",
+        None if !st.info.is_empty() => st.info,
+        None if st.tab == SOUND => "Point at something to read here what it does.",
+        None => "",
+    };
+    prose(ui, at.left_center(), text, cx.skin.ink_3());
+}
+
+/// The passing message, over the lower edge of the page.
 fn note(ui: &Ui, cx: &Cx, st: &mut State) {
     let time = ui.input(|i| i.time);
     st.note.take_if(|(_, until)| *until < time);

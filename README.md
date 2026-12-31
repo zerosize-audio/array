@@ -1,6 +1,6 @@
 # ARRAY
 
-![The editor](docs/media/glass-mod.png)
+![The editor](docs/media/sound.png)
 
 ARRAY is an audio effect that puts up to 16 cursors on a pad and gives each one its own voice: a string, a filter band, a tape head, a grain, a partial or a point in a room. Three slots run one engine each. Two delay-aligned paths, a modulation graph with a separate value for every cursor, and a 4x4 grid of scenes to move between hold them together.
 
@@ -17,12 +17,17 @@ It is built as CLAP, VST3 and, on macOS, Audio Unit. One binary holds two plugin
 
 ## Using it
 
-- **Pad:** click adds a cursor and double-click removes it. Drag moves the selection, and dragging over empty space selects. The wheel turns the third axis. Shift is fine, and Alt keeps to one axis. In GRAIN, right-click freezes a cursor.
-- **Modulation:** drag a pill (M1, AGITATE, PEAK, AMP, FLUX and so on) onto a knob, an axis or a cursor. Dropping it again adds another copy. The box under the knobs shows what drives the control you last touched.
-- **Typed values:** double-click a knob or an axis. `440 Hz` or `-6 dB` sets a value, and `=` starts an expression.
-- **RND** moves everything that isn't locked. Right-click a knob to lock it.
-- **GRID:** click an empty cell to store the scene and a full one to go there. Shift-click overwrites, Alt-click clears. Sixteen MIDI notes can recall cells too (SETUP, GRID NOTES).
-- **CAPTURE** freezes the last 30 seconds of output. A slot with SOURCE set to RESAMPLE plays it, it is saved with the project, and the GRID page exports it as WAV.
+Everything that makes the sound is on one page, **SOUND**: the path through the three slots at the top, the slot you clicked with its pad and knobs, and along the bottom everything that can move a control. The line above the tabs says what the thing under the pointer does.
+
+- **Path:** click a slot to work on it, and its lamp to switch it off. ROUTE rewires the three.
+- **Pad:** click adds a cursor and double-click removes it. Drag moves the selection, and dragging over empty space selects. The wheel turns the third axis. Shift is fine, Alt keeps to one axis, and Ctrl or Cmd pulls the cursors after the pointer on a rubber band. In GRAIN, right-click freezes a cursor.
+- **Modulation:** drag a source onto a knob, an axis or a cursor. With Ctrl or Cmd held it starts at 0 %. Or do it by clicks: ADD SOURCE under the knobs, or CONNECT TO on the MODULATION page. The list under the knobs has everything that moves the control you last touched, with its depth. Pointing at a source rings what it moves.
+- **Typed values:** double-click a knob or an axis. `440 Hz` or `-6 dB` sets a value, and `=` starts a formula.
+- **RANDOM** moves everything that isn't locked, as far as AMOUNT says. Right-click a knob to lock it. R over a knob changes that one alone.
+- **UNDO** and REDO (Ctrl or Cmd with Z, and with Shift) go back through a hundred gestures.
+- **Snapshots:** 1 to 4 in the header are the first four cells of GRID. Click an empty one to store the sound and a full one to go there. The slider under them morphs by hand from one to the next.
+- **GRID** has all sixteen. Shift-click overwrites, Alt-click clears. MIDI notes can recall cells too (NOTES FROM).
+- **CAPTURE** freezes the last 30 seconds of output. A slot that HEARS RESAMPLE plays it, it is saved with the project, and the GRID page exports it as WAV.
 
 ### Expressions
 
@@ -36,7 +41,7 @@ It is built as CLAP, VST3 and, on macOS, Audio Unit. One binary holds two plugin
 | Cursors | `i` runs from 0 to 1 over them, `n` is their number |
 | Functions | `min`, `max`, `clamp(x, lo, hi)`, `sin`, `abs`, `spread(i)`, `quant(x, steps)`, `slew(x, up_ms, down_ms)`, `sah(x, trigger)` |
 
-A modulator can only be driven by those before it: EXTRACT, then CONTROL, AGITATE and PEAK.
+A source can only be driven by those before it: the input and MIDI, then the macros, AGITATE and PEAK.
 
 ## Building
 
@@ -70,7 +75,7 @@ Everything the audio thread needs is allocated before processing starts. The lat
 ## Where it differs from the design document
 
 - It uses [nice-plug](https://crates.io/crates/nice-plug), the maintained successor of nih-plug, because the current zerosize-ui is built for it.
-- A path has one spectral stage. In the 2048-sample regime the first slot of a path that wants it gets it, and later ones use their direct form. The feedback loop and the B side of CROSS EXCITE never do.
+- A path has one spectral stage. In the 2048-sample regime the first slot of a path that wants it gets it, and later ones use their direct form. The feedback loop and the B side of CROSS never do.
 - CHISEL's Slope and Flip apply to the linear-phase form only.
 - After a crossfade the outgoing voice stops when the fade ends. It does not ring on to -96 dB.
 - The capture leaves through a file dialog. The editor's windowing layer cannot start a drag to the host.

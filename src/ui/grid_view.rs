@@ -1,16 +1,16 @@
 //! GRID: sixteen scenes to move between, and the captured output.
 
 use egui::{Align2, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use zerosize_ui::{Button, Type, metrics, translucent};
+use nice_plug::prelude::Param;
+use zerosize_ui::{Button, Stepper, Type, metrics, translucent};
 
 use super::State;
-use super::control::{Cx, TINY, label, outline, row, stepper};
+use super::control::{Cx, TINY, label, prose, row, rule, stepper};
 use crate::dsp::CELLS;
 use crate::dsp::scene::Scene;
-use crate::params::{GLIDE, MORPH};
+use crate::params::{GLIDE, MORPH, gesture};
 
-const CELL_W: f32 = 134.0;
-const GAP: f32 = 8.0;
+const GAP: f32 = 10.0;
 
 /// What a click on a cell does.
 enum Act {
@@ -62,12 +62,19 @@ pub fn adopt(cx: &Cx, st: &mut State, scene: &Scene) {
 /// One cell in `r`. `detail` adds what it holds.
 pub fn cell(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, i: usize, detail: bool) {
     let scene = cx.patch.grid[i].as_deref();
-    let resp = ui
-        .interact(r, ui.scope_id().with(("cell", i)), Sense::click())
-        .on_hover_text("Click recalls or fills an empty cell. Shift stores, Alt clears.");
+    let resp = ui.interact(r, ui.scope_id().with(("cell", i)), Sense::click());
+    if resp.hovered() {
+        st.info = if scene.is_some() {
+            "Click to go there. Shift-click stores the sound over it, Alt-click empties it."
+        } else {
+            "Click to store the sound here."
+        };
+    }
     let current = cx.now.cell == Some(i as u8) && scene.is_some();
     let skin = cx.skin;
-    let border = match (current, resp.hovered(), scene.is_some()) {
+    // As it was stored, or changed since.
+    let same = current && scene.is_some_and(|s| *s == cx.scene());
+    let border = match (same, resp.hovered(), scene.is_some()) {
         (true, ..) => skin.accent,
         (_, true, _) => skin.ink,
         (_, _, true) => skin.line_hi(),
@@ -89,7 +96,7 @@ pub fn cell(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, i: usize, detail: boo
         StrokeKind::Inside,
     );
     let number = (i + 1).to_string();
-    let ink = match (current, scene.is_some()) {
+    let ink = match (same, scene.is_some()) {
         (true, _) => skin.accent,
         (_, true) => skin.ink,
         _ => skin.ink_off(),
@@ -103,33 +110,37 @@ pub fn cell(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, i: usize, detail: boo
             Type::VALUE_SM,
             ink,
         );
-        if let Some(s) = scene {
-            let names = s
-                .slots
-                .map(|s| if s.on { &s.engine.name()[..3] } else { "-" });
+        // Every slot as a picture of its cursors, to know the cell by.
+        for (k, s) in scene.iter().flat_map(|s| s.slots.iter().enumerate()) {
+            let third = (r.width() - 12.0) / 3.0;
+            let area = Rect::from_min_max(
+                pos2(r.left() + 6.0 + third * k as f32, r.top() + 30.0),
+                pos2(r.left() + 6.0 + third * (k + 1) as f32, r.bottom() - 28.0),
+            );
+            let name = if s.on {
+                // SPACE/FOLD is too long here.
+                s.engine.name().split('/').next().unwrap_or_default()
+            } else {
+                "OFF"
+            };
             label(
                 ui,
-                r.right_top() + vec2(-10.0, 14.0),
-                Align2::RIGHT_CENTER,
-                &names.join(" "),
+                pos2(area.center().x, r.bottom() - 14.0),
+                Align2::CENTER_CENTER,
+                name,
                 TINY,
-                skin.ink_2(),
+                if s.on { skin.ink_2() } else { skin.ink_3() },
             );
-            // The first slot's cursors, as a picture to know the cell by.
-            for (k, s) in s.slots.iter().enumerate() {
-                let third = r.width() / 3.0;
-                let area = Rect::from_min_size(
-                    pos2(r.left() + third * k as f32, r.top() + 24.0),
-                    vec2(third, r.height() - 28.0),
-                )
-                .shrink(4.0);
-                for c in 0..s.count() {
-                    let at = pos2(
-                        egui::lerp(area.x_range(), s.bank.x[c]),
-                        egui::lerp(area.bottom()..=area.top(), s.bank.y[c]),
-                    );
-                    ui.painter().circle_filled(at, 1.4, ink);
-                }
+            if !s.on {
+                continue;
+            }
+            let area = area.shrink(6.0);
+            for c in 0..s.count() {
+                let at = pos2(
+                    egui::lerp(area.x_range(), s.bank.x[c]),
+                    egui::lerp(area.bottom()..=area.top(), s.bank.y[c]),
+                );
+                ui.painter().circle_filled(at, 2.0, ink);
             }
         }
     } else {
@@ -148,32 +159,48 @@ pub fn cell(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, i: usize, detail: boo
 }
 
 pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
-    let h = (at.height() - 3.0 * GAP) / 4.0;
+    let left = at.with_max_x(at.left() + 640.0);
+    let size = (left.size() - vec2(3.0, 3.0) * GAP) / 4.0;
     for i in 0..CELLS {
-        let r = Rect::from_min_size(
-            at.min + vec2((CELL_W + GAP) * (i % 4) as f32, (h + GAP) * (i / 4) as f32),
-            vec2(CELL_W, h),
-        );
+        let step = (size + vec2(GAP, GAP)) * vec2((i % 4) as f32, (i / 4) as f32);
+        let r = Rect::from_min_size(at.min + step, size);
         cell(ui, cx, st, r, i, true);
     }
-    let right = at.with_min_x(at.left() + 4.0 * (CELL_W + GAP) + 28.0);
-    row(ui, right.with_max_y(right.top() + 30.0), 32.0, |ui| {
-        stepper(ui, &cx.set, &cx.params.morph, &MORPH, "MORPH");
-        stepper(ui, &cx.set, &cx.params.glide, &GLIDE, "GLIDE");
+    let right = at.with_min_x(left.right() + 48.0);
+    let line = |i: usize| {
+        let y = right.top() + 74.0 * i as f32;
+        Rect::from_min_size(pos2(right.left(), y), vec2(right.width(), 30.0))
+    };
+    let about = |ui: &Ui, i: usize, text: &str| {
+        let at = line(i).left_bottom() + vec2(0.0, 10.0);
+        prose(ui, at, text, cx.skin.ink_3());
+    };
+    row(ui, line(0), 0.0, |ui| {
+        stepper(ui, &cx.set, &cx.params.morph, &MORPH, "MORPH TIME");
     });
-    let line = right.top() + 46.0;
-    for (i, text) in [
-        "Click a cell to go there, an empty one to fill it. Shift stores, Alt clears.",
-        "The same route and engines morph. Others crossfade over the glide time.",
-        "A frozen capture plays in slots set to RESAMPLE, and is saved with the project.",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let p = pos2(right.left(), line + 16.0 * i as f32);
-        label(ui, p, Align2::LEFT_CENTER, text, TINY, cx.skin.ink_3());
+    about(ui, 0, "Between cells with the same route and engines.");
+    row(ui, line(1), 0.0, |ui| {
+        stepper(ui, &cx.set, &cx.params.glide, &GLIDE, "CROSSFADE TIME");
+    });
+    about(ui, 1, "Between cells that are built differently.");
+    row(ui, line(2), 0.0, |ui| octave(ui, cx));
+    about(ui, 2, "Sixteen MIDI notes from here up go to the cells.");
+    let y = line(3).top() + 6.0;
+    rule(ui, cx, right.x_range(), y);
+    capture(ui, cx, st, right.with_min_y(y + 28.0));
+}
+
+fn octave(ui: &mut Ui, cx: &Cx) {
+    let p = &cx.params.grid_octave;
+    let mut octave = p.value();
+    let text = |v: i32| p.normalized_value_to_string(p.preview_normalized(v), true);
+    let stepper = Stepper::new(&mut octave, 0..=9)
+        .caption("NOTES FROM")
+        .format(&text)
+        .style(Type::VALUE_SM);
+    if ui.add(stepper).changed() {
+        gesture(&cx.set, p, octave);
     }
-    capture(ui, cx, st, right.with_min_y(right.top() + 104.0));
 }
 
 /// The output ring: its waveform, and the ways out of it and into it.
@@ -183,7 +210,7 @@ fn capture(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     let filled = ring.filled();
     let seconds = filled as f32 / ring.sample_rate();
     let state = if frozen { "FROZEN" } else { "LISTENING" };
-    let title = format!("CAPTURE  {state}  {seconds:.1} s");
+    let title = format!("CAPTURE   {state}   {seconds:.1} s");
     let color = if frozen {
         cx.skin.accent
     } else {
@@ -197,11 +224,15 @@ fn capture(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         Type::CAPTION,
         color,
     );
+    let below = at.left_top() + vec2(0.0, 34.0);
+    let text = "The last 30 seconds of output, for slots that hear RESAMPLE.";
+    prose(ui, below, text, cx.skin.ink_3());
     let wave = Rect::from_min_max(
-        at.min + vec2(0.0, 20.0),
-        pos2(at.right(), at.bottom() - metrics::BUTTON_H - 12.0),
+        at.min + vec2(0.0, 58.0),
+        pos2(at.right(), at.bottom() - metrics::BUTTON_H - 20.0),
     );
-    outline(ui, wave, cx.skin.line());
+    let corner = CornerRadius::same(metrics::RADIUS_LG);
+    ui.painter().rect_filled(wave, corner, cx.skin.well());
     let columns = (wave.width() / 2.0) as usize - 2;
     let all = ring.capacity();
     for c in 0..columns {

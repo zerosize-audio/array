@@ -36,19 +36,19 @@ pub enum Engine {
 pub enum Topology {
     #[default]
     #[id = "serial"]
-    #[name = "A > B > C"]
+    #[name = "SERIAL"]
     Serial,
     #[id = "parallel"]
-    #[name = "(A | B) > C"]
+    #[name = "PARALLEL"]
     ParallelMerge,
     #[id = "split"]
-    #[name = "A > (B | C)"]
+    #[name = "SPLIT"]
     SplitDual,
     #[id = "cross"]
-    #[name = "(A x B) > C"]
+    #[name = "CROSS"]
     CrossExcite,
     #[id = "feedback"]
-    #[name = "A > B > C > A"]
+    #[name = "FEEDBACK"]
     FeedbackLoop,
 }
 
