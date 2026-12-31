@@ -39,8 +39,13 @@ triple_buffer = "9"
 clap-wrapper = { version = "0.18", default-features = false, features = ["auv2", "parallel"] }
 
 [dev-dependencies]
+# A small host for tests/host.rs and examples/window.rs.
+clap-sys = "0.5"
 nice-assert-no-alloc = "1"
 png = "0.17"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = "0.13"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }

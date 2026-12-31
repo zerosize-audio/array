@@ -91,6 +91,7 @@ name = "array"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "clap-sys",
  "clap-wrapper",
  "egui",
  "nice-assert-no-alloc",
@@ -103,6 +104,7 @@ dependencies = [
  "serde",
  "serde_json",
  "triple_buffer",
+ "x11rb",
  "zerosize-dialog",
  "zerosize-ui",
 ]

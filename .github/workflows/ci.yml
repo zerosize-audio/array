@@ -1,0 +1,91 @@
+# Checks, tests and plugin builds for macOS (universal), Windows and Linux.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  # Pinned: a new Rust brings new lints, and warnings are errors. Bump on purpose.
+  RUST: 1.100.1
+  LINUX_DEPS: >-
+    libgl-dev libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev libxcb-icccm4-dev
+    libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxkbcommon-x11-dev libwayland-dev
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install "$RUST" --profile minimal -c rustfmt -c clippy && rustup default "$RUST"
+      - run: cargo fmt --all --check
+      - run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-universal, os: macos-latest, bundle: bundle-universal }
+          # Static C runtime, so that the plugins need no Visual C++ redistributable.
+          - { name: windows-x86_64, os: windows-latest, bundle: bundle, rustflags: -C target-feature=+crt-static }
+          # The older Ubuntu, so that the plugins load on more systems (glibc 2.35).
+          - { name: linux-x86_64, os: ubuntu-22.04, bundle: bundle }
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
+
+      - run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+      - if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+
+      # Not --release: debug builds abort when the audio thread allocates.
+      - name: Test
+        run: cargo test --workspace --locked --no-fail-fast
+
+      - name: Bundle
+        run: cargo xtask ${{ matrix.bundle }} array --release --locked
+
+      - name: Load the plugins
+        run: python3 .github/load_bundles.py target/bundled
+
+      - name: Check the Audio Units
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: .github/check_au.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: array-${{ matrix.name }}
+          path: target/bundled
+          if-no-files-found: error

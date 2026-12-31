@@ -459,10 +459,14 @@ pub fn editor(params: Arc<ArrayParams>) -> Option<EguiEditor<App>> {
         aspect_ratio_height: DESIGN.1,
         ..ResizeHint::RESIZABLE
     };
+    let mut settings = EguiNiceSettings::default().with_resize_hint(hint);
+    // egui does its own gamma. Asking for an sRGB framebuffer changes nothing on screen, and the
+    // window does not open where the driver has none.
+    settings.graphics.gl_config.srgb = false;
     create_egui_editor(
         EguiEditorState::from_size(PhysicalSize::new(w, h), 1.0),
         RepaintNotifier::new(),
-        EguiNiceSettings::default().with_resize_hint(hint),
+        settings,
         App {
             view: View::new(params),
             gui: None,

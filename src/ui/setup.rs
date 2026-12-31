@@ -109,7 +109,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         }
     });
     for (i, text) in [
-        "Double-click a value to type it: 440 Hz, -6 dB, or = f0 + agitate1 * 0.2",
+        "Double-click a value to type it: 440 Hz, -6 dB, or = f0 + ag1 * 0.2",
         "Pad: wheel turns the third axis, Shift is fine, Alt keeps one axis",
         "Pad: click adds, double-click removes, drag on empty space selects",
         "Right-click a knob to lock it against RND",

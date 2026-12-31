@@ -151,6 +151,9 @@ impl Desk {
     }
 }
 
+/// Where the first cursor of INIT is.
+const INIT_X: f32 = 0.6;
+
 const KNOB: fn(u8) -> Dest = |k| Dest::slot(0, Target::Knob(k));
 
 #[test]
@@ -320,4 +323,16 @@ fn cells_store_and_recall_a_scene() {
     assert_eq!(d.rig.params.slots[0].engine.value(), Engine::Reson);
     let banks = d.rig.params.shared.read(|p| p.banks);
     assert_eq!(banks[0].x, stored.slots[0].bank.x);
+    // The controls are there at once, and the sound on its way: the morph takes a second.
+    let now = d.rig.params.shared.telemetry();
+    let progress = now.progress.expect("a running morph");
+    assert!((0.05..0.2).contains(&progress), "{progress}");
+    let [from, heard, to] = [INIT_X, now.slots[0].frame.x[0], stored.slots[0].bank.x[0]];
+    assert!(
+        (heard - from).abs() < 0.2 * (to - from).abs() + 0.02,
+        "{heard}"
+    );
+    d.rig.run(&vec![[0.0; 2]; 72_000]);
+    let now = d.rig.params.shared.telemetry();
+    assert!((now.slots[0].frame.x[0] - to).abs() < 0.02 && now.progress.is_none());
 }

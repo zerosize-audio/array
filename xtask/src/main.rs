@@ -1,3 +1,16 @@
+//! `cargo xtask bundle array --release` builds the plugins into `target/bundled`.
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod au;
+
 fn main() -> nice_plug_xtask::Result<()> {
-    nice_plug_xtask::main()
+    nice_plug_xtask::main()?;
+    #[cfg(target_os = "macos")]
+    if std::env::args()
+        .nth(1)
+        .is_some_and(|command| command.starts_with("bundle"))
+    {
+        au::write()?;
+    }
+    Ok(())
 }
