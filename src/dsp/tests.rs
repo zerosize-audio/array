@@ -382,3 +382,27 @@ fn cross_excite_rings_a_with_b() {
     processor().process(&live, &AudioPatch::default(), &main, Some(&side), &mut out);
     assert!(rms(&left(&out)[12_000..]) > 0.01);
 }
+
+#[test]
+fn a_chord_is_the_keys_held_together() {
+    let mut p = Processor::new(SR, Rings::new(0.1, SR));
+    let on = |note| Event::NoteOn {
+        note,
+        velocity: 1.0,
+    };
+    let chord = |p: &Processor| {
+        let mut t = Telemetry::default();
+        p.report(&mut t);
+        t.chord
+    };
+    p.event(on(60), None);
+    p.event(on(64), None);
+    p.event(Event::NoteOff(60), None);
+    p.event(Event::NoteOff(64), None);
+    assert_eq!(chord(&p), 1 << 60 | 1 << 64);
+    p.event(on(50), None);
+    assert_eq!(chord(&p), 1 << 50);
+    // Keys that recall cells are not notes.
+    p.event(on(3), Some(0));
+    assert_eq!(chord(&p), 1 << 50);
+}

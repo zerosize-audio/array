@@ -264,19 +264,9 @@ impl Chisel {
         }
     }
 
-    /// The share of a band at `pitch`, with raised-cosine edges `slope` wide and a bump on them.
     #[inline(always)]
     fn shape(&self, pitch: f32, low: f32, high: f32) -> f32 {
-        let edge = |over: f32| {
-            let t = (over / self.slope + 0.5).clamp(0.0, 1.0);
-            t * t * (3.0 - 2.0 * t)
-        };
-        let bump = |off: f32| {
-            let t = off / 1.5;
-            1.0 / (1.0 + t * t * t * t)
-        };
-        let peak = self.bump * 3.0 * (bump(pitch - low) + bump(pitch - high)).min(1.0);
-        edge(pitch - low) * edge(high - pitch) * (1.0 + peak)
+        shape(pitch, (low, high), self.slope, self.bump)
     }
 
     fn spectral_frame(&mut self) {
@@ -372,6 +362,63 @@ impl Chisel {
         let to = (b.high * wide * bin) as usize + 2;
         (from.min(BINS), to.min(BINS))
     }
+}
+
+/// The share of a band at `pitch`, with raised-cosine edges `slope` wide and a bump on them.
+#[inline(always)]
+fn shape(pitch: f32, (low, high): (f32, f32), slope: f32, bump: f32) -> f32 {
+    let edge = |over: f32| {
+        let t = (over / slope + 0.5).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let near = |off: f32| {
+        let t = off / 1.5;
+        1.0 / (1.0 + t * t * t * t)
+    };
+    let peak = bump * 3.0 * (near(pitch - low) + near(pitch - high)).min(1.0);
+    edge(pitch - low) * edge(high - pitch) * (1.0 + peak)
+}
+
+/// The gain of all cursors together at each of `pitches` (semitones above 1 Hz), for the
+/// editor. Leaves out X-ENV and Flip, and draws MIN's fixed slopes as an octave wide.
+pub fn response(
+    f: &Frame,
+    f0: f32,
+    pitches: impl Iterator<Item = f32>,
+) -> impl Iterator<Item = f32> {
+    let axes = E.axes();
+    let track = if f.step(E, k::TRACK) == 1 {
+        12.0 * (f0 / 261.626).log2()
+    } else {
+        0.0
+    };
+    let bands: [Band; N] = std::array::from_fn(|i| {
+        if i >= f.lanes {
+            return Band::default();
+        }
+        let shift = track + f.lane_knob(E, k::TRANSPOSE, i);
+        Band::new(
+            axes[0].map.value(f.x[i]) * (shift / 12.0).exp2(),
+            axes[1].map.value(f.y[i]),
+            axes[2].map.value(f.z[i]),
+            f.weight[i],
+        )
+    });
+    let min = f.step(E, k::PHASE_MODE) == 1;
+    let slope = if min { 12.0 } else { f.knob(E, k::SLOPE) };
+    let bump = f.knobs[k::BUMP][0];
+    pitches.map(move |pitch| {
+        let (mut dry, mut cut, mut pass) = (1.0, 1.0, 0.0);
+        for b in &bands {
+            if b.pass > 0.0 {
+                dry *= 1.0 - b.pass;
+                pass += b.pass * b.gain * shape(pitch, edges(b), slope, bump);
+            } else if b.cut > 0.0 {
+                cut *= 1.0 - b.cut * shape(pitch, edges(b), slope, bump).min(1.0);
+            }
+        }
+        cut * (dry + pass)
+    })
 }
 
 /// A band's edges in semitones; no lower edge is far below bin 0.
@@ -506,6 +553,21 @@ mod tests {
             assert!(gain_at(&cut, 1000.0, spectral) < 0.1, "{spectral}");
             assert!((0.8..1.15).contains(&gain_at(&cut, 60.0, spectral)));
             assert!((0.8..1.15).contains(&gain_at(&cut, 12_000.0, spectral)));
+        }
+    }
+
+    #[test]
+    fn the_drawn_response_is_the_one_heard() {
+        let s = band(1000.0, 24.0);
+        for hz in [300.0, 1000.0, 1800.0, 5000.0] {
+            let drawn = response(&frame(&s), 261.6, std::iter::once(semitones(hz)))
+                .next()
+                .expect("one value");
+            let heard = gain_at(&s, hz, true);
+            assert!(
+                (f64::from(drawn) - heard).abs() < 0.12,
+                "{hz}: {drawn} {heard}"
+            );
         }
     }
 

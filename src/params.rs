@@ -43,7 +43,8 @@ pub static GLIDE: Spec = Spec {
     },
     default: 0.65,
 };
-static UNIT: Spec = Spec {
+/// Any amount from none to all.
+pub static UNIT: Spec = Spec {
     name: "",
     map: Map::Lin {
         lo: 0.0,
@@ -336,7 +337,13 @@ impl ArrayParams {
         gesture(set, &self.glide, preset.glide);
         gesture(set, &self.regime, preset.regime);
         gesture(set, &self.listen, preset.listen);
-        let scale = self.shared.read(|p| p.scale);
+        // How the user works stays; what is heard is replaced.
+        let own = self.shared.read(|p| Patch {
+            scale: p.scale.clone(),
+            root: p.root,
+            zoom: p.zoom,
+            ..Patch::default()
+        });
         self.shared.load(Patch {
             name: preset.name,
             banks: preset.scene.slots.map(|s| s.bank),
@@ -344,8 +351,7 @@ impl ArrayParams {
             mods: preset.mods,
             grid: preset.grid,
             capture: preset.capture,
-            scale,
-            ..Patch::default()
+            ..own
         });
     }
 }

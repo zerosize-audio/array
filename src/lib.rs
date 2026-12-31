@@ -5,8 +5,10 @@
 
 pub mod dsp;
 pub mod params;
+pub mod presets;
 pub mod shared;
 pub mod state;
+pub mod ui;
 
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -105,6 +107,9 @@ fn event<S>(e: &NoteEvent<S>) -> Option<Event> {
             note: key.number_or_middle_c(),
             velocity,
         },
+        NoteEvent::NoteOff { key, .. } | NoteEvent::Choke { key, .. } => {
+            Event::NoteOff(key.number()?)
+        }
         NoteEvent::PolyTuning { tuning, .. } => Event::Tuning(tuning),
         NoteEvent::MidiPitchBend { channel, value, .. } => {
             // Channel 1 is the MPE manager's, and the only one of a plain keyboard.
@@ -152,12 +157,16 @@ impl<K: Kind> Plugin for Array<K> {
     ];
     const MIDI_INPUT: MidiConfig = K::MIDI;
 
-    type Editor = ();
+    type Editor = nice_plug_egui::EguiEditor<ui::App>;
     type SysExMessage = ();
     type BackgroundTask = ();
 
     fn params(&self) -> Arc<dyn Params> {
         self.params.clone()
+    }
+
+    fn editor(&mut self, _executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        ui::editor(self.params.clone())
     }
 
     fn activate(

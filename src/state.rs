@@ -109,6 +109,26 @@ impl Mods {
         }
     }
 
+    /// Cursor `gone` of `slot` was removed: what belonged to it goes too, and what belonged to
+    /// the cursors after it follows them.
+    pub fn drop_lane(&mut self, slot: usize, gone: usize) {
+        let keep = |to: &mut Dest| match to {
+            Dest::Slot {
+                slot: s,
+                lane: Some(lane),
+                ..
+            } if usize::from(*s) == slot && usize::from(*lane) >= gone => {
+                let stays = usize::from(*lane) > gone;
+                *lane -= u8::from(stays);
+                stays
+            }
+            _ => true,
+        };
+        self.connections.retain_mut(|c| keep(&mut c.to));
+        self.expressions.retain_mut(|e| keep(&mut e.to));
+        self.autos.retain(|_, to| keep(to));
+    }
+
     /// The host automation lane that sets `to`, if any.
     #[must_use]
     pub fn auto_of(&self, to: Dest) -> Option<u8> {
@@ -237,8 +257,13 @@ pub struct Patch {
     pub mods: Mods,
     pub grid: [Option<Box<Scene>>; CELLS],
     pub capture: Option<Capture>,
+    /// What RND leaves alone, one bit each: the knobs, then Mix and Spread.
+    pub locks: [u16; SLOTS],
+    /// The scale the pad snaps to, by its name, and its root (0 is C).
+    pub scale: String,
+    pub root: u8,
     /// The editor's size, 1 being its design size.
-    pub scale: f32,
+    pub zoom: f32,
 }
 
 impl Default for Patch {
@@ -252,7 +277,10 @@ impl Default for Patch {
             mods: Mods::default(),
             grid: [const { None }; CELLS],
             capture: None,
-            scale: 1.0,
+            locks: [0; SLOTS],
+            scale: String::new(),
+            root: 0,
+            zoom: 1.0,
         }
     }
 }
@@ -262,10 +290,12 @@ impl Patch {
     pub fn sanitize(&mut self) {
         self.mods.sanitize();
         self.grid.iter_mut().flatten().for_each(|s| s.sanitize());
-        if !self.scale.is_finite() {
-            self.scale = 1.0;
-        }
-        self.scale = self.scale.clamp(0.5, 2.5);
+        self.root %= 12;
+        self.zoom = if self.zoom.is_finite() {
+            self.zoom.clamp(0.6, 2.5)
+        } else {
+            1.0
+        };
     }
 
     /// The form the audio thread uses.
@@ -456,6 +486,31 @@ mod tests {
             back.scene.slots[1].bank.point(1),
             p.scene.slots[1].bank.point(1)
         );
+    }
+
+    #[test]
+    fn modulation_follows_its_cursor() {
+        let to = |lane| Dest::Slot {
+            slot: 1,
+            target: Target::X,
+            lane: Some(lane),
+        };
+        let mut m = Mods::default();
+        for lane in 0..3 {
+            m.connections.push(Connection {
+                from: Origin::Amp,
+                to: to(lane),
+                amount: f32::from(lane),
+            });
+        }
+        m.autos.insert(0, to(2));
+        m.set_expression(to(1), Some("amp".into()));
+        m.drop_lane(0, 0);
+        m.drop_lane(1, 1);
+        let left: Vec<_> = m.connections.iter().map(|c| (c.to, c.amount)).collect();
+        assert_eq!(left, [(to(0), 0.0), (to(1), 2.0)]);
+        assert_eq!(m.autos[&0], to(1));
+        assert_eq!(m.expressions, []);
     }
 
     #[test]

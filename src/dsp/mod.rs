@@ -81,6 +81,7 @@ pub enum Event {
         note: u8,
         velocity: f32,
     },
+    NoteOff(u8),
     /// The note's tuning in semitones, bend included.
     Tuning(f32),
     Pressure(f32),
@@ -140,6 +141,8 @@ pub struct SlotView {
 pub struct Telemetry {
     pub slots: [SlotView; SLOTS],
     pub features: Features,
+    /// The notes of the last chord played, one bit each.
+    pub chord: u128,
     pub controls: [SimdLanes; MODS],
     pub agitate: [SimdLanes; MODS],
     pub peak: [SimdLanes; MODS],
@@ -193,6 +196,9 @@ pub struct Processor {
     velocity: f32,
     pressure: f32,
     slide: f32,
+    /// Keys held now, and the notes of the chord they belong to; one bit each.
+    held: u128,
+    chord: u128,
     note_on: bool,
     fired: [bool; MODS],
     recall: Option<usize>,
@@ -237,6 +243,8 @@ impl Processor {
             velocity: 0.0,
             pressure: 0.0,
             slide: 0.0,
+            held: 0,
+            chord: 0,
             note_on: false,
             fired: [false; MODS],
             recall: None,
@@ -259,6 +267,7 @@ impl Processor {
         self.play_at = 0.0;
         self.levels = [0.0; 3];
         self.note_on = false;
+        self.held = 0;
         self.fired = [false; MODS];
     }
 
@@ -282,8 +291,17 @@ impl Processor {
                     (self.note, self.velocity) = (note.into(), velocity);
                     self.tuning = 0.0;
                     self.note_on = true;
+                    let bit = 1 << note.min(127);
+                    // The first key after all were up starts a new chord.
+                    self.chord = if self.held == 0 {
+                        bit
+                    } else {
+                        self.chord | bit
+                    };
+                    self.held |= bit;
                 }
             }
+            Event::NoteOff(note) => self.held &= !(1 << note.min(127)),
             Event::Tuning(v) => self.tuning = v,
             Event::Pressure(v) => self.pressure = v,
             Event::Slide(v) => self.slide = v,
@@ -560,6 +578,7 @@ impl Processor {
             };
         }
         t.features = self.extract.now();
+        t.chord = self.chord;
         for m in 0..MODS {
             let i = m as u8;
             t.controls[m] = *self.brain.signal(Origin::Control(i));

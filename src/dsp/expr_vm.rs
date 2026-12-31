@@ -116,7 +116,7 @@ enum Op {
     Nop,
     Const(u8),
     Load(Var),
-    /// The lane's number, from 0.
+    /// The cursor's place among all of them, from 0 (the first) to 1 (the last).
     Lane,
     /// The number of cursors.
     Count,
@@ -503,7 +503,10 @@ impl Program {
             Op::Nop => *a,
             Op::Const(k) => SimdLanes::splat(self.consts[usize::from(k)]),
             Op::Load(v) => *vars.get(v),
-            Op::Lane => each(&|i| (place.bank * MAX_CURSORS + i) as f32),
+            Op::Lane => {
+                let last = place.count.saturating_sub(1).max(1) as f32;
+                each(&|i| (place.bank * MAX_CURSORS + i) as f32 / last)
+            }
             Op::Count => SimdLanes::splat(place.count as f32),
             Op::Track => SimdLanes::splat(place.track),
             Op::Add => each(&|i| a[i] + b[i]),
@@ -526,9 +529,9 @@ impl Program {
                 }
             }),
             Op::Spread => {
-                let last = place.count.saturating_sub(1).max(1) as f32;
+                // One cursor alone sits in the middle.
                 let alone = place.count < 2;
-                each(&|i| if alone { 0.0 } else { 2.0 * a[i] / last - 1.0 })
+                each(&|i| if alone { 0.0 } else { 2.0 * a[i] - 1.0 })
             }
             Op::Slew(r) => {
                 let r = usize::from(r);
@@ -623,7 +626,8 @@ mod tests {
         is("= f0 + spread(i) * 0.12 * m1", 2, 0.4);
         is("= f0 + spread(i) * 0.12 * m1", 4, 0.52);
         is("= slew(amp, 10, 200) * ag1", 0, 0.0);
-        is("A64 + trk + i / n", 1, 0.25 + 0.7 + 0.2);
+        is("A64 + trk + i / n", 1, 0.25 + 0.7 + 0.05);
+        is("i", 4, 1.0);
     }
 
     #[test]
