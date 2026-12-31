@@ -2,10 +2,10 @@
 
 use egui::{Align2, CornerRadius, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
 use realfft::num_complex::Complex32;
-use zerosize_ui::{Type, metrics, translucent};
+use zerosize_ui::{Type, metrics};
 
 use super::State;
-use super::control::{Cx, TINY, label};
+use super::control::{Cx, TINY, label, tint};
 use super::pad_2d::under;
 use crate::dsp::Rings;
 use crate::dsp::ring::SharedRing;
@@ -128,11 +128,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         );
     }
     for (line, width, color) in [
-        (
-            &st.analyzer.shown[0],
-            1.0_f32,
-            translucent(skin.ink_3(), 200),
-        ),
+        (&st.analyzer.shown[0], 1.0_f32, tint(skin.ink_3(), 200)),
         (&st.analyzer.shown[1], 1.6, skin.accent),
     ] {
         let points: Vec<Pos2> = line
@@ -141,7 +137,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
             .map(|(i, db)| place(i as f32 / (POINTS - 1) as f32, *db))
             .collect();
         if color == skin.accent {
-            p.add(under(&points, inner.bottom(), translucent(color, 9)));
+            p.add(under(&points, inner.bottom(), tint(color, 14)));
         }
         p.add(Shape::line(points, Stroke::new(width, color)));
     }

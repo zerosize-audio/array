@@ -1,11 +1,12 @@
 //! MODULATION: every source in a list on the left, and the one chosen in full on the right.
 
 use egui::{Align2, CornerRadius, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
-use zerosize_ui::{Button, Capsule, Skin, Stepper, Type, metrics, translucent};
+use zerosize_ui::{Button, Capsule, Skin, Stepper, Type, metrics};
 
 use super::State;
 use super::control::{
-    Chip, Cx, chip, choice, clipped, cross, knob, label, name_of, prose, row, rule, target, wire,
+    Chip, Cx, chip, choice, clipped, cross, knob, label, name_of, prose, row, rule, target, tint,
+    wire,
 };
 use crate::dsp::cursor::SimdLanes;
 use crate::dsp::mod_dag::{AGITATE, CONTROL, Dest, MODS, Origin, PEAK, Trigger, agitate};
@@ -347,7 +348,7 @@ fn history(ui: &Ui, skin: &Skin, r: Rect, trace: &[SimdLanes], from: Origin, pol
         let color = if i == 0 {
             skin.accent
         } else {
-            translucent(skin.ink, 12)
+            tint(skin.ink, 12)
         };
         p.add(Shape::line(line.collect(), Stroke::new(1.5_f32, color)));
     }
