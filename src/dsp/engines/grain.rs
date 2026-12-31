@@ -30,6 +30,9 @@ struct Grain {
     phase: f32,
     step: f32,
     rate: f64,
+    /// Reads the frozen loop. A grain ends on what it began on, whatever happens to FREEZE: the
+    /// loop has nothing after its end, and what it was copied from is overwritten in time.
+    is_held: bool,
 }
 
 /// One head's private copy of the audio it froze.
@@ -103,10 +106,11 @@ impl GrainHeads {
     /// The mono pickup of head `i` at `pos`: a live ring position, or an offset into the
     /// frozen loop.
     #[inline(always)]
-    fn read(&self, i: usize, pos: f64) -> f32 {
+    /// The audio of head `i` at `pos`, on its frozen loop if it `is_held`.
+    fn read(&self, i: usize, is_held: bool, pos: f64) -> f32 {
         let [l, r] = self.stereo[i];
         let frozen = &self.frozen[i];
-        if !frozen.on {
+        if !is_held {
             return l * self.live[0].at_cubic(pos) + r * self.live[1].at_cubic(pos);
         }
         let base = pos.floor();
@@ -128,19 +132,15 @@ impl GrainHeads {
         if on == f.on {
             return;
         }
-        let len = f.data.len() as i64;
-        // Keep sounding grains where they are across the change of coordinates.
         if on {
+            // A grain of the last freeze is still reading the loop: let it finish.
+            if self.grains[i].iter().any(|g| g.is_held && g.phase < 1.0) {
+                return;
+            }
+            let len = f.data.len() as i64;
             let behind = i64::from(self.delay[i] as i32).max(len);
             f.from = self.live[0].head() - behind;
             f.copied = 0;
-            for g in &mut self.grains[i] {
-                g.pos -= f.from as f64;
-            }
-        } else {
-            for g in &mut self.grains[i] {
-                g.pos = g.pos.rem_euclid(len as f64) + f.from as f64;
-            }
         }
         f.on = on;
     }
@@ -173,6 +173,7 @@ impl GrainHeads {
             phase: 0.0,
             step: 1.0 / self.window[i],
             rate,
+            is_held: self.frozen[i].on,
         };
     }
 
@@ -186,13 +187,14 @@ impl GrainHeads {
         // Compare over a stretch as long as the search, sparsely: enough to line up the
         // strongest period without costing more than a few microseconds.
         let stride = (reach as usize * 2 / MATCH).max(1);
-        let at = |from: f64, j: usize| self.read(i, from + (j * stride) as f64);
-        let reference: [f32; MATCH] = std::array::from_fn(|j| at(old.pos, j));
+        let is_held = self.frozen[i].on;
+        let at = |held: bool, from: f64, j: usize| self.read(i, held, from + (j * stride) as f64);
+        let reference: [f32; MATCH] = std::array::from_fn(|j| at(old.is_held, old.pos, j));
         // Read backwards in time when the grains do.
         let score = |offset: i32| {
             let (mut dot, mut energy) = (0.0_f32, 1e-9_f32);
             for (j, r) in reference.iter().enumerate() {
-                let v = at(pos + f64::from(offset), j);
+                let v = at(is_held, pos + f64::from(offset), j);
                 dot += r * v;
                 energy += v * v;
             }
@@ -311,7 +313,7 @@ impl Process for GrainHeads {
                     }
                     // Hann: two grains half a window apart sum to 1.
                     let w = (std::f32::consts::PI * g.phase).sin();
-                    v += w * w * self.read(i, g.pos);
+                    v += w * w * self.read(i, g.is_held, g.pos);
                     let g = &mut self.grains[i][j];
                     g.pos += g.rate;
                     g.phase += g.step;
@@ -332,6 +334,7 @@ impl Process for GrainHeads {
 mod tests {
     use super::super::testing::*;
     use super::*;
+    use crate::dsp::cursor::SUB_BLOCK;
     use crate::dsp::scene::SlotScene;
 
     const SR: f32 = 48_000.0;
@@ -402,6 +405,26 @@ mod tests {
         }));
         assert!(tone(&out[120_000..], 330.0, 48e3) > 0.4);
         assert!(rms(&run(&head(0.1, 0.0), &input)[120_000..]) < 1e-3);
+    }
+
+    #[test]
+    fn a_long_freeze_ends_without_a_click() {
+        // Longer than the live ring remembers, and no whole number of periods in its length.
+        let input = sine(48_000 * 20, 97.0, SR, 0.5);
+        let mut s = head(0.1, 0.0);
+        s.knobs[k::WINDOW] = E.knobs()[k::WINDOW].map.norm(420.0);
+        let open = frame(&s);
+        s.bank.flag[0] = true;
+        let shut = frame(&s);
+        let (from, to) = (48_000 * 3 / SUB_BLOCK, 48_000 * 19 / SUB_BLOCK);
+        let out = left(&render_with(&mut fresh(), &input, &input, |b| {
+            let is_shut = (from..to).contains(&b);
+            (if is_shut { shut } else { open }, context(SR))
+        }));
+        let steps = out[24_000..].windows(2).map(|w| (w[1] - w[0]).abs());
+        let steepest = steps.fold(0.0, f32::max);
+        // The sine itself moves by 0.0065 per sample.
+        assert!(steepest < 0.02, "{steepest}");
     }
 
     #[test]
