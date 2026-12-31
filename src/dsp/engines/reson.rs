@@ -12,7 +12,7 @@
 use std::f32::consts::{LN_10, TAU};
 
 use super::{Context, Frame, Process, Stereo};
-use crate::dsp::cursor::{Givens, MAX_CURSORS, SimdLanes};
+use crate::dsp::cursor::{Givens, MAX_CURSORS, SUB_BLOCK, SimdLanes};
 use crate::dsp::filter::{Glide, Ramp, one_pole, soft_bound};
 use crate::dsp::ring::Ring;
 use crate::dsp::spec::{Engine, knob::reson as k};
@@ -23,6 +23,14 @@ const E: Engine = Engine::Reson;
 const MIN_HZ: f32 = 2.0;
 /// The part of the period Warp may move from the line into the all-passes.
 const WARP_SHARE: f32 = 0.55;
+
+/// How long a followed pitch takes to a new one, as two time constants in seconds. At once, the
+/// delay lines would jump, which clicks.
+const FOLLOW: f32 = 0.012;
+
+/// A line whose length changes faster than this, in samples per sample, is read by a straight
+/// line between its samples: the all-pass cannot settle there and would tick.
+const FAST: f32 = 0.01;
 
 /// Sixteen delay lines written in step, one row per sample.
 struct LaneRing {
@@ -154,6 +162,11 @@ pub struct Reson {
     headroom: Glide,
     rotate: Givens,
     exciter: usize,
+    /// The followed pitch, in octaves from C4. Smoothed twice, the last being the one in use, so
+    /// that it sets off as gently as it arrives.
+    shift: [f32; 2],
+    /// Lanes on their way to another pitch: see [`FAST`].
+    fast: [bool; N],
     gate: f32,
     gate_fall: f32,
     lanes: usize,
@@ -176,6 +189,8 @@ impl Reson {
             headroom: Glide::default(),
             rotate: Givens::new(0.0),
             exciter: 0,
+            shift: [0.0; 2],
+            fast: [false; N],
             gate: 0.0,
             gate_fall: one_pole(0.03, sr),
             lanes: 1,
@@ -201,11 +216,18 @@ impl Process for Reson {
     }
 
     fn control(&mut self, f: &Frame, cx: &Context) {
-        let shift = match f.step(E, k::TRACK) {
+        let wanted = match f.step(E, k::TRACK) {
             1 => (cx.note - 60.0) / 12.0,
             2 => (cx.f0 / 261.626).log2(),
             _ => 0.0,
         };
+        if self.fresh {
+            self.shift = [wanted; 2];
+        }
+        let share = one_pole(FOLLOW, self.sr / SUB_BLOCK as f32);
+        self.shift[0] += (wanted - self.shift[0]) * share;
+        self.shift[1] += (self.shift[0] - self.shift[1]) * share;
+        let shift = self.shift[1];
         let axes = E.axes();
         let mut t = [SimdLanes::ZERO; 9];
         for i in 0..f.lanes {
@@ -247,6 +269,10 @@ impl Process for Reson {
                 ramp.now[i] = target[i];
             }
             ramp.aim(target, self.fresh);
+        }
+        for i in 0..f.lanes {
+            let speed = (t[0][i] - l.delay.now[i]).abs() / SUB_BLOCK as f32;
+            self.fast[i] = speed > FAST;
         }
         self.lanes = f.lanes;
         self.phase.aim(f.knob(E, k::PHASE) * 0.01, self.fresh);
@@ -301,6 +327,13 @@ impl Process for Reson {
                 frac[i] = l.delay.now[i] - whole as f32;
                 near[i] = self.lines.back(i, whole);
                 far[i] = self.lines.back(i, whole + 1);
+                if self.fast[i] {
+                    let at = l.delay.now[i] as usize;
+                    let (a, b) = (self.lines.back(i, at), self.lines.back(i, at + 1));
+                    far[i] = a + (b - a) * (l.delay.now[i] - at as f32);
+                    // Nothing for the all-pass to add.
+                    near[i] = l.line[i];
+                }
                 let half = l.delay.now[i] + l.half.now[i];
                 let h = half as usize;
                 let a = self.lines.back(i, h);
@@ -444,6 +477,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// EXTRACT's pitch jumps from note to note; the strings that follow it must not.
+    #[test]
+    fn following_a_pitch_does_not_click() {
+        const SR: f32 = 48_000.0;
+        let mut s = string(261.63, 0.5, 0.0, 0.0);
+        s.knobs[k::TRACK] = 1.0;
+        let edge = |notes: [f32; 2]| {
+            let mut r = Reson::new(SR);
+            r.reset();
+            let f = frame(&s);
+            let mut out = Vec::new();
+            for (i, x) in sine(48_000, 220.0, SR, 0.01).chunks(SUB_BLOCK).enumerate() {
+                let mut cx = context(SR);
+                cx.f0 = notes[i / 100 % 2];
+                r.control(&f, &cx);
+                let mut y = vec![[0.0; 2]; x.len()];
+                r.process(x, x, &mut y);
+                out.extend(y.iter().map(|v| v[0]));
+            }
+            // What four differences leave of a smooth wave is next to nothing.
+            let rough = out[4800..]
+                .windows(5)
+                .map(|w| (w[0] - 4.0 * w[1] + 6.0 * w[2] - 4.0 * w[3] + w[4]).abs())
+                .fold(0.0_f32, f32::max);
+            rough / rms(&out)
+        };
+        let moving = edge([110.0, 311.0]);
+        assert!(moving < 0.01, "{moving}");
     }
 
     #[test]

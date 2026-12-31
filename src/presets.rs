@@ -3,7 +3,7 @@
 use crate::dsp::cursor::{Point, SlotBank};
 use crate::dsp::mod_dag::{Connection, Dest, Origin, Target, Trigger, agitate, control, peak};
 use crate::dsp::scene::{SLOTS, SlotScene};
-use crate::dsp::spec::{Engine, Source, Topology, knob};
+use crate::dsp::spec::{Engine, Topology, knob};
 use crate::state::Preset;
 
 /// A name and what makes the preset.
@@ -71,7 +71,7 @@ fn glass_swarm() -> Preset {
     let strings: Vec<[f32; 3]> = [220.0, 261.63, 329.63, 392.0, 440.0, 523.25, 659.26, 783.99]
         .into_iter()
         .enumerate()
-        .map(|(i, hz)| [hz, 2.5 - 0.2 * i as f32, 0.7])
+        .map(|(i, hz)| [hz, 2.5 - 0.2 * i as f32, 1.3])
         .collect();
     let mut p = preset(
         "GLASS SWARM",
@@ -84,15 +84,15 @@ fn glass_swarm() -> Preset {
             ),
             slot(
                 Engine::Tape,
-                &[[0.375, 4000.0, 0.7], [0.5, 2500.0, 0.6]],
+                &[[0.375, 4000.0, 1.1], [0.5, 2500.0, 0.9]],
                 &[(knob::tape::FEEDBACK, 45.0), (knob::tape::ROTATE, 30.0)],
             ),
-            slot(Engine::Space, &[[6.0, -60.0, 0.8], [14.0, 60.0, 0.7]], &[]),
+            slot(Engine::Space, &[[2.5, -60.0, 1.6], [5.0, 60.0, 1.6]], &[]),
         ],
     );
     p.scene.slots[0].spread = 0.9;
     p.scene.slots[1].mix = 0.45;
-    p.mix = 0.7;
+    p.mix = 0.8;
     p.mods.agitate[0].knobs[agitate::FREQ] = 0.2;
     wire(&mut p, Origin::Agitate(0), Dest::slot(0, Target::X), 0.006);
     wire(&mut p, Origin::Agitate(0), Dest::slot(0, Target::Z), 0.2);
@@ -110,8 +110,8 @@ fn tape_choir() -> Preset {
             let i = i as f32;
             [
                 0.11 * (i + 1.0) * 1.07_f32.powf(i),
-                700.0 * 1.35_f32.powf(i),
-                0.75,
+                280.0 * 1.45_f32.powf(i),
+                1.9,
             ]
         })
         .collect();
@@ -128,12 +128,12 @@ fn tape_choir() -> Preset {
                     (knob::tape::ROTATE, 50.0),
                 ],
             ),
-            slot(Engine::Space, &[[2.5, -70.0, 1.0], [3.5, 70.0, 1.0]], &[]),
+            slot(Engine::Space, &[[1.5, -70.0, 1.6], [2.5, 70.0, 1.6]], &[]),
             off(Engine::Reson),
         ],
     );
     p.scene.slots[0].spread = 1.0;
-    p.mix = 0.5;
+    p.mix = 0.65;
     p.mods.agitate[0].knobs[agitate::FREQ] = 0.22;
     wire(&mut p, Origin::Agitate(0), Dest::slot(0, Target::X), 0.004);
     wire(&mut p, Origin::Amp, Dest::slot(0, Target::Y), 0.2);
@@ -145,7 +145,7 @@ fn canon_grains() -> Preset {
     let heads: Vec<[f32; 3]> = [0.0, 7.0, 12.0, -12.0, 19.0, -5.0]
         .into_iter()
         .enumerate()
-        .map(|(i, st)| [0.12 + 0.13 * i as f32, st, 0.65])
+        .map(|(i, st)| [0.12 + 0.13 * i as f32, st, 1.2])
         .collect();
     let mut p = preset(
         "CANON GRAINS",
@@ -162,14 +162,14 @@ fn canon_grains() -> Preset {
             ),
             slot(
                 Engine::Reson,
-                &[[110.0, 1.2, 0.6], [165.0, 1.0, 0.6]],
+                &[[110.0, 1.2, 1.0], [165.0, 1.0, 1.0]],
                 &[(knob::reson::TRACK, 2.0)],
             ),
-            slot(Engine::Space, &[[4.0, 0.0, 0.8]], &[]),
+            slot(Engine::Space, &[[1.5, -50.0, 1.6], [2.5, 50.0, 1.6]], &[]),
         ],
     );
     p.scene.slots[0].spread = 0.85;
-    p.mix = 0.6;
+    p.mix = 0.75;
     p.mods.control_poly[0] = true;
     p.macros[0][control::DELAY] = 0.5;
     p.macros[0][control::SMOOTH] = 0.3;
@@ -192,19 +192,18 @@ fn comb_vowels() -> Preset {
         &[
             slot(
                 Engine::Chisel,
-                &[[700.0, 9.0, 1.2], [1200.0, 7.0, 1.0], [2600.0, 7.0, 0.8]],
+                &[[500.0, 12.0, 2.6], [1000.0, 9.0, 2.2], [2200.0, 9.0, 1.8]],
                 &[(knob::chisel::PHASE_MODE, 1.0), (knob::chisel::X_ENV, 60.0)],
             ),
             slot(
                 Engine::Reson,
-                &[[261.63, 0.8, 0.7], [392.0, 0.7, 0.6], [523.25, 0.6, 0.5]],
+                &[[261.63, 0.35, 0.7], [392.0, 0.3, 0.6], [523.25, 0.25, 0.5]],
                 &[(knob::reson::TRACK, 2.0)],
             ),
-            slot(Engine::Space, &[[5.0, -40.0, 0.8], [8.0, 40.0, 0.7]], &[]),
+            slot(Engine::Space, &[[1.5, -60.0, 1.4], [3.0, 60.0, 1.4]], &[]),
         ],
     );
     p.mix = 0.8;
-    p.scene.slots[0].source = Source::Main;
     wire(&mut p, Origin::Conf, Dest::slot(1, Target::Mix), 0.3);
     wire(&mut p, Origin::Bright, Dest::slot(0, Target::X), 0.15);
     p
@@ -228,12 +227,14 @@ fn red_spiral() -> Preset {
             ),
             slot(
                 Engine::Space,
-                &[[3.0, 0.0, 1.0]],
+                &[[2.0, -70.0, 0.9], [3.0, 70.0, 0.9]],
                 &[(knob::space::FOLD, 25.0)],
             ),
         ],
     );
     p.scene.feedback = 0.45;
+    p.scene.slots[0].spread = 1.0;
+    p.scene.slots[2].spread = 1.0;
     p.mix = 0.6;
     p.mods.peak[0].trigger = Trigger::Flux;
     p.mods.peak[0].knobs[peak::TIME] = 0.6;
@@ -262,7 +263,7 @@ fn carved_air() -> Preset {
                 &[[220.0, 5.0, 0.5], [330.0, 8.0, 0.4], [495.0, 12.0, 0.35]],
                 &[],
             ),
-            slot(Engine::Space, &[[12.0, -80.0, 0.8], [16.0, 80.0, 0.8]], &[]),
+            slot(Engine::Space, &[[3.0, -80.0, 1.6], [5.0, 80.0, 1.6]], &[]),
         ],
     );
     p.scene.slots[0].spread = 1.0;

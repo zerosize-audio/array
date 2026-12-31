@@ -51,6 +51,7 @@ The plugins land in `target/bundled`.
 ```sh
 cargo test --workspace                                # debug builds abort if the audio thread allocates
 cargo run --example snapshot -- target/snapshots 2    # every page as a PNG, without a window
+cargo run --release --example demos -- target/demos   # what the factory presets do to a few phrases, as WAV files
 cargo run --example window                            # the real editor in a small CLAP host (Linux, X11)
 ```
 

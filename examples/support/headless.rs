@@ -60,20 +60,20 @@ impl Rig {
         }
     }
 
-    /// Process `input` in blocks as the plugin does, and report.
-    pub fn run(&mut self, input: &[[f32; 2]]) {
-        let mut out = [[0.0; 2]; 64];
-        for x in input.chunks(64) {
+    /// Process `input` in blocks as the plugin does, and report. Returns the output.
+    pub fn run(&mut self, input: &[[f32; 2]]) -> Vec<[f32; 2]> {
+        let mut out = vec![[0.0; 2]; input.len()];
+        for (x, out) in input.chunks(64).zip(out.chunks_mut(64)) {
             if let Some(cell) = self.params.shared.take_recall() {
                 self.processor.event(array::dsp::Event::Recall(cell), None);
             }
             let package = self.ends.patch.read();
             let live = self.params.live(package);
-            self.processor
-                .process(&live, &package.audio, x, None, &mut out[..x.len()]);
+            self.processor.process(&live, &package.audio, x, None, out);
         }
         self.processor
             .report(self.ends.telemetry.input_buffer_mut());
         self.ends.telemetry.publish();
+        out
     }
 }
