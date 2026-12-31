@@ -10,12 +10,13 @@ use egui::{
 use zerosize_ui::{Button, Capsule, Stepper, Type, metrics, translucent};
 
 use super::State;
+use super::analyzer;
 use super::control::{Cx, TINY, Typed, clipped, is_locked, label, row, target};
 use super::scales::{ROOTS, SCALES, Spread, Tones, distribute, scatter};
 use crate::dsp::cursor::{Point, SlotBank};
 use crate::dsp::engines::{Frame, chisel};
 use crate::dsp::mod_dag::{Dest, Target};
-use crate::dsp::spec::{Engine, KNOBS, Source, knob};
+use crate::dsp::spec::{Engine, KNOBS, Map, Source, knob};
 
 /// Radius of a cursor's ring, and how near counts as on it.
 const RING: f32 = 9.0;
@@ -219,11 +220,18 @@ fn plane(ui: &mut Ui, cx: &Cx, st: &mut State, canvas: Rect, engine: Engine, ton
     );
     let clip = ui.painter().with_clip_rect(field.shrink(1.0));
     for i in 0..=20 {
-        for j in 0..=10 {
+        // The top row is the scale's.
+        for j in 0..10 {
             clip.circle_filled(plane.at(i as f32 / 20.0, j as f32 / 10.0), 0.8, skin.grid());
         }
     }
+    if matches!(engine, Engine::Chisel | Engine::Loris) {
+        // What there is to carve from or to follow.
+        let heard = st.analyzer.input(cx.params.rings());
+        spectrum(&clip, cx, plane, engine.axes()[0].map, heard);
+    }
     backdrop(&clip, cx, &mut st.pad.trails, plane, engine, s);
+    scale(&clip, cx, plane, field, engine);
 
     let base: Vec<Pos2> = (0..n)
         .map(|i| {
@@ -244,6 +252,10 @@ fn plane(ui: &mut Ui, cx: &Cx, st: &mut State, canvas: Rect, engine: Engine, ton
         turn(ui, cx, st, &hits, over);
     }
 
+    // Under all the rings, so that no cursor hides behind the glow of another.
+    for i in 0..n {
+        aura(&clip, cx, plane, s, i, n);
+    }
     for (i, at) in base.iter().enumerate() {
         let on = st.pad.selected >> i & 1 == 1;
         cursor(&clip, cx, plane, s, i, on);
@@ -275,12 +287,9 @@ fn plane(ui: &mut Ui, cx: &Cx, st: &mut State, canvas: Rect, engine: Engine, ton
     axes(ui, cx, st, canvas.with_min_y(field.bottom()), engine, swap);
 }
 
-/// Cursor `i` of slot `s`: a numbered ring where it was put, joined to a dot where modulation
-/// has it, with a halo for Z and a glow for its sound.
-fn cursor(p: &egui::Painter, cx: &Cx, plane: Plane, s: usize, i: usize, on: bool) {
-    let skin = cx.skin;
-    let view = &cx.now.slots[s];
-    let f = &view.frame;
+/// Cursor `i` of slot `s` as it was put, and as it is heard, the way the pad shows them.
+fn points(cx: &Cx, s: usize, i: usize) -> (Point, Point) {
+    let f = &cx.now.slots[s].frame;
     let swap = cx.patch.swap[s];
     let own = turned(cx.patch.banks[s].point(i), swap);
     let live = if i < f.lanes {
@@ -294,15 +303,36 @@ fn cursor(p: &egui::Painter, cx: &Cx, plane: Plane, s: usize, i: usize, on: bool
     } else {
         own
     };
-    let (at, there) = (plane.at(own.x, own.y), plane.at(live.x, live.y));
-    let energy = view.energy.0.get(i).copied().unwrap_or(0.0);
+    (own, live)
+}
+
+/// A halo for the Z of cursor `i` and a glow for its sound, one of `n`.
+fn aura(p: &egui::Painter, cx: &Cx, plane: Plane, s: usize, i: usize, n: usize) {
+    /// Discs on top of each other, for a glow that fades outward.
+    const STEPS: usize = 8;
+    let (_, live) = points(cx, s, i);
+    let there = plane.at(live.x, live.y);
+    let energy = cx.now.slots[s].energy.0.get(i).copied().unwrap_or(0.0);
     let glow = (energy.sqrt() * 1.6).min(1.0);
     if glow > 0.02 {
-        let color = translucent(skin.accent, (48.0 * glow) as u8);
-        p.circle_filled(there, 10.0 + 18.0 * glow, color);
+        // A crowd adds up to about as much light as a few.
+        let share = 26.0 * glow / (n as f32).sqrt();
+        let color = translucent(cx.skin.accent, share.max(3.0) as u8);
+        for k in 1..=STEPS {
+            let r = (12.0 + 22.0 * glow) * k as f32 / STEPS as f32;
+            p.circle_filled(there, r, color);
+        }
     }
     let halo = RING + 3.0 + 24.0 * live.z;
-    p.circle_stroke(there, halo, Stroke::new(1.0_f32, skin.grid()));
+    p.circle_stroke(there, halo, Stroke::new(1.0_f32, cx.skin.grid()));
+}
+
+/// Cursor `i` of slot `s`: a numbered ring where it was put, joined to a dot where modulation
+/// has it.
+fn cursor(p: &egui::Painter, cx: &Cx, plane: Plane, s: usize, i: usize, on: bool) {
+    let skin = cx.skin;
+    let (own, live) = points(cx, s, i);
+    let (at, there) = (plane.at(own.x, own.y), plane.at(live.x, live.y));
     if there.distance(at) > 2.0 {
         p.line_segment([at, there], Stroke::new(1.0_f32, skin.ink_3()));
     }
@@ -558,12 +588,7 @@ fn axes(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, swap: bo
             Some(spec) if lane.is_some() || !several => {
                 format!("{} {}", spec.name, spec.map.text(cx.value(to)))
             }
-            Some(spec) => format!(
-                "{} {}..{}",
-                spec.name,
-                spec.map.text(0.0),
-                spec.map.text(1.0)
-            ),
+            Some(spec) => format!("{} {}", spec.name, span(spec.map)),
             None => "FREEZE".to_owned(),
         };
         let x = r.left() + 12.0;
@@ -645,7 +670,89 @@ fn response(p: &egui::Painter, cx: &Cx, plane: Plane, f: &Frame) {
         zero,
         Stroke::new(1.0_f32, cx.skin.line()),
     );
-    p.add(Shape::line(line, Stroke::new(1.5_f32, cx.skin.ink_3())));
+    let floor = plane.0.bottom();
+    p.add(under(&line, floor, translucent(cx.skin.accent, 9)));
+    p.add(Shape::line(line, Stroke::new(1.5_f32, cx.skin.ink_2())));
+}
+
+/// The area between `line` and `floor`.
+pub fn under(line: &[Pos2], floor: f32, color: egui::Color32) -> Shape {
+    let mut mesh = egui::Mesh::default();
+    for p in line {
+        mesh.colored_vertex(*p, color);
+        mesh.colored_vertex(pos2(p.x, floor), color);
+    }
+    for i in 0..(line.len() as u32).saturating_sub(1) * 2 {
+        mesh.add_triangle(i, i + 1, i + 2);
+    }
+    Shape::mesh(mesh)
+}
+
+/// The spectrum of the input, faint, on a pad whose X is a pitch.
+fn spectrum(p: &egui::Painter, cx: &Cx, plane: Plane, map: Map, heard: &[f32]) {
+    let line: Vec<Pos2> = heard
+        .iter()
+        .enumerate()
+        .map(|(i, db)| {
+            let x = map.norm(analyzer::hz(i as f32));
+            plane.at(x, 1.0 - (db / analyzer::FLOOR).clamp(0.0, 1.0))
+        })
+        .collect();
+    p.add(under(&line, plane.0.bottom(), translucent(cx.skin.ink, 5)));
+}
+
+/// Round values of the X axis along the upper edge.
+fn scale(p: &egui::Painter, cx: &Cx, plane: Plane, field: Rect, engine: Engine) {
+    let marks: &[f32] = match engine {
+        Engine::Chisel | Engine::Loris => &[50.0, 100.0, 200.0, 500.0, 1e3, 2e3, 5e3, 10e3],
+        Engine::Reson => &[5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1e3, 2e3],
+        Engine::Grain => &[0.05, 0.2, 0.5, 1.0, 2.0, 3.0, 5.0, 7.0],
+        Engine::Tape => &[0.003, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0],
+        Engine::Space => &[10.0, 20.0, 30.0, 40.0],
+    };
+    let map = engine.axes()[0].map;
+    let style = Type {
+        tracking: 0.0,
+        ..TINY
+    };
+    for v in marks {
+        let n = map.norm(*v);
+        let x = plane.at(n, 0.0).x;
+        let edge = field.top() + 1.0;
+        let tick = Stroke::new(1.0_f32, cx.skin.ink_3());
+        p.vline(x, edge..=edge + 4.0, tick);
+        zerosize_ui::paint_tracked(
+            p,
+            pos2(x, edge + 12.0),
+            Align2::CENTER_CENTER,
+            // A hair up, so that 1 kHz is not 999.99 Hz.
+            &round(&map.text(n + 1e-5)),
+            style,
+            cx.skin.ink_3(),
+        );
+    }
+}
+
+/// `text` without the zeros after its point: `2.00 kHz` as `2 kHz`.
+fn round(text: &str) -> String {
+    let (number, unit) = text.split_once(' ').unwrap_or((text, ""));
+    let number = if number.contains('.') {
+        number.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        number
+    };
+    format!("{number} {unit}").trim_end().to_owned()
+}
+
+/// What `map` spans, with the unit once where both ends have the same.
+fn span(map: Map) -> String {
+    let [from, to] = [0.0, 1.0].map(|n| round(&map.text(n)));
+    let unit = |t: &str| t.split_once(' ').map(|(_, u)| u.to_owned());
+    let from = match from.split_once(' ') {
+        Some((number, u)) if unit(&to).as_deref() == Some(u) => number.to_owned(),
+        _ => from,
+    };
+    format!("{from}..{to}")
 }
 
 /// RESON: the overtones of every string, as bright as it rings.
@@ -793,6 +900,17 @@ mod tests {
         let [x, y] = plane.read(plane.at(0.25, 0.75));
         assert!((x - 0.25).abs() < 1e-5 && (y - 0.75).abs() < 1e-5);
         assert_eq!(plane.read(pos2(-99.0, 999.0)), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn an_axis_names_its_ends_shortly() {
+        let ends = |e: Engine| e.axes().map(|a| span(a.map));
+        assert_eq!(
+            ends(Engine::Chisel),
+            ["20 Hz..20 kHz", "-60..60 st", "-inf..+18 dB"]
+        );
+        assert_eq!(ends(Engine::Grain)[1], "STALL..+48 st");
+        assert_eq!(round("10 ms"), "10 ms");
     }
 
     #[test]

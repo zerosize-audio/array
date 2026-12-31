@@ -34,6 +34,7 @@ use crate::state::Patch;
 use analyzer::Analyzer;
 use control::{Cx, TINY, Typed, choice, label, mini, pill, row, stepper};
 use files::{Done, Job};
+use mod_dock::Traces;
 use pad_2d::Pad;
 
 /// Pine and rose: no other instrument of the family looks like this.
@@ -62,6 +63,7 @@ struct State {
     targets: Vec<(Rect, Origin, Dest)>,
     typed: Option<Typed>,
     pad: Pad,
+    traces: Traces,
     /// How far RND goes.
     amount: f32,
     rng: Rng,
@@ -89,6 +91,7 @@ impl Default for State {
             targets: Vec::new(),
             typed: None,
             pad: Pad::default(),
+            traces: Traces::default(),
             amount: 0.5,
             rng: Rng::new(seed),
             analyzer: Analyzer::default(),
@@ -280,8 +283,8 @@ fn strip(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
             stepper(ui, &cx.set, &p.feedback, &UNIT, "LOOP");
         }
     });
-    let tab_w = 130.0;
-    let left = at.left() + 404.0;
+    let tab_w = 134.0;
+    let left = at.left() + 392.0;
     for s in 0..SLOTS {
         let r = Rect::from_min_size(
             pos2(left + (tab_w + 8.0) * s as f32, at.top()),

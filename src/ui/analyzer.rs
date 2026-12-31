@@ -7,14 +7,15 @@ use zerosize_ui::{Type, translucent};
 use super::State;
 use super::control::{Cx, TINY, label, outline};
 use super::mod_dock::listen;
-use crate::dsp::Processor;
+use super::pad_2d::under;
 use crate::dsp::ring::SharedRing;
 use crate::dsp::stft::{Fft, hann};
+use crate::dsp::{Processor, Rings};
 use crate::params::SLOT_NAMES;
 
 const SIZE: usize = 4096;
 const POINTS: usize = 256;
-const FLOOR: f32 = -84.0;
+pub const FLOOR: f32 = -84.0;
 
 pub struct Analyzer {
     fft: Fft,
@@ -35,11 +36,18 @@ impl Default for Analyzer {
     }
 }
 
-fn hz(point: f32) -> f32 {
+/// The frequency of a point of a spectrum.
+pub fn hz(point: f32) -> f32 {
     20.0 * 1000.0_f32.powf(point / (POINTS - 1) as f32)
 }
 
 impl Analyzer {
+    /// The input's spectrum now, in dB.
+    pub fn input(&mut self, rings: &Rings) -> &[f32] {
+        self.update(0, &rings.main);
+        &self.shown[0]
+    }
+
     fn update(&mut self, which: usize, ring: &SharedRing) {
         let mono = (1..=SIZE).rev().map(|d| {
             let [l, r] = ring.back(d);
@@ -50,13 +58,21 @@ impl Analyzer {
         let full = SIZE as f32 / std::f32::consts::PI;
         let width = ring.sample_rate() / SIZE as f32;
         for (i, shown) in self.shown[which].iter_mut().enumerate() {
-            let from = (hz(i as f32 - 0.5) / width) as usize;
-            let to = (hz(i as f32 + 0.5) / width) as usize;
+            let [from, to] = [-0.5, 0.5].map(|d| hz(i as f32 + d) / width);
             let last = self.bins.len() - 1;
-            let peak = self.bins[from.min(last)..=to.min(last)]
-                .iter()
-                .fold(0.0_f32, |m, b| m.max(b.norm_sqr()));
-            let db = 10.0 * (peak / (full * full)).max(1e-12).log10();
+            let level = |bin: usize| {
+                let power = self.bins[bin.min(last)].norm_sqr();
+                10.0 * (power / (full * full)).max(1e-12).log10()
+            };
+            let db = if to - from < 1.0 {
+                // Low down several points share a bin: a line from one to the next, not steps.
+                let at = hz(i as f32) / width;
+                egui::lerp(level(at as usize)..=level(at as usize + 1), at.fract())
+            } else {
+                (from as usize..=to as usize)
+                    .map(level)
+                    .fold(FLOOR, f32::max)
+            };
             *shown = db.max(*shown - 1.2).max(FLOOR);
         }
     }
@@ -79,6 +95,18 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         )
     };
     let p = ui.painter().clone();
+    for db in [-20.0_f32, -40.0, -60.0] {
+        let y = place(0.0, db).y;
+        p.hline(inner.x_range(), y, Stroke::new(1.0_f32, skin.line()));
+        label(
+            ui,
+            pos2(inner.right() - 2.0, y - 7.0),
+            Align2::RIGHT_CENTER,
+            &format!("{db:.0}"),
+            TINY,
+            skin.ink_3(),
+        );
+    }
     for f in [
         50.0_f32, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0,
     ] {
@@ -112,6 +140,9 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
             .enumerate()
             .map(|(i, db)| place(i as f32 / (POINTS - 1) as f32, *db))
             .collect();
+        if color == skin.accent {
+            p.add(under(&points, inner.bottom(), translucent(color, 9)));
+        }
         p.add(Shape::line(points, Stroke::new(width, color)));
     }
     label(
@@ -169,6 +200,7 @@ fn levels(ui: &Ui, cx: &Cx, at: Rect) {
         );
         y += 26.0;
     };
+    let mut meters = Vec::with_capacity(cx.now.levels.len());
     for (name, v) in ["IN", "SIDE", "OUT"].into_iter().zip(cx.now.levels) {
         let db = 20.0 * v.max(1e-6).log10();
         let text = if db < -90.0 {
@@ -177,6 +209,7 @@ fn levels(ui: &Ui, cx: &Cx, at: Rect) {
             format!("{db:.1} dB")
         };
         line(name, &text, db > 0.0);
+        meters.push(((db + 60.0) / 60.0).clamp(0.0, 1.0));
     }
     let regime = cx.params.regime.value();
     line(
@@ -191,5 +224,13 @@ fn levels(ui: &Ui, cx: &Cx, at: Rect) {
             _ => "DIRECT",
         };
         line(name, path, false);
+    }
+    // The last 60 dB, under each level.
+    for (i, v) in meters.into_iter().enumerate() {
+        let y = r.top() + 6.0 + 26.0 * i as f32 + 12.0;
+        let track = Rect::from_x_y_ranges(r.x_range(), y..=y + 2.0);
+        ui.painter().rect_filled(track, 0.0, skin.line());
+        let lit = track.with_max_x(track.left() + track.width() * v);
+        ui.painter().rect_filled(lit, 0.0, skin.ink_2());
     }
 }

@@ -247,6 +247,7 @@ fn unit_text(v: f32, unit: &str) -> String {
         "%" => format!("{v:.0} %"),
         "m" => format!("{v:.1} m"),
         "ms" if v >= 100.0 => format!("{v:.0} ms"),
+        "" => format!("{v:.1}"),
         _ => format!("{v:.1} {unit}"),
     }
 }

@@ -13,6 +13,7 @@ const EXTRACT_W: f32 = 268.0;
 const GAP: f32 = 12.0;
 
 pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
+    st.traces.push(&cx.now.controls);
     row(ui, at.with_max_y(at.top() + 26.0), 0.0, |ui| {
         ui.add(Segment::new(&mut st.kind, &KINDS));
     });
@@ -34,6 +35,52 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     let extract = at.with_min_x(at.right() - EXTRACT_W);
     outline(ui, extract, cx.skin.line());
     listen(ui, cx, st, extract.shrink2(vec2(14.0, 10.0)));
+}
+
+/// Where the macros were, newest last.
+#[derive(Default)]
+pub struct Traces([Vec<SimdLanes>; MODS]);
+
+impl Traces {
+    /// Frames kept: about three seconds.
+    const KEPT: usize = 180;
+
+    fn push(&mut self, now: &[SimdLanes; MODS]) {
+        for (trace, lanes) in self.0.iter_mut().zip(now) {
+            let extra = (trace.len() + 1).saturating_sub(Self::KEPT);
+            trace.drain(..extra);
+            trace.push(*lanes);
+        }
+    }
+}
+
+/// The last seconds of a macro, a line for every lane that has a value of its own.
+fn history(ui: &Ui, skin: &Skin, r: Rect, trace: &[SimdLanes], poly: bool) {
+    let p = ui.painter();
+    for y in [r.top(), r.center().y, r.bottom()] {
+        p.hline(r.x_range(), y, egui::Stroke::new(1.0_f32, skin.line()));
+    }
+    let lanes = if poly {
+        trace.first().map_or(0, |l| l.0.len())
+    } else {
+        1
+    };
+    // The first lane last, over the others that follow it.
+    for i in (0..lanes).rev() {
+        let line = trace.iter().rev().enumerate().map(|(age, lanes)| {
+            let x = r.right() - r.width() * age as f32 / (Traces::KEPT - 1) as f32;
+            pos2(
+                x,
+                egui::lerp(r.bottom()..=r.top(), lanes[i].clamp(0.0, 1.0)),
+            )
+        });
+        let color = if i == 0 {
+            skin.accent
+        } else {
+            translucent(skin.accent, 14)
+        };
+        p.line(line.collect(), egui::Stroke::new(1.5_f32, color));
+    }
 }
 
 /// The name, the P switch (a value of its own for every cursor), the handle and the lanes.
@@ -69,9 +116,18 @@ fn head(
         },
     );
     label(ui, p.center(), Align2::CENTER_CENTER, "P", TINY, color);
-    let bars = Rect::from_min_size(line.left_bottom() + vec2(0.0, 6.0), vec2(r.width(), 26.0));
-    scope(ui, &cx.skin, bars, lanes, poly);
-    (resp.clicked(), r.with_min_y(bars.bottom() + 4.0))
+    let tall = match from {
+        // Few controls, so room for a picture of its last seconds.
+        Origin::Control(_) => 100.0,
+        _ => 26.0,
+    };
+    let screen = Rect::from_min_size(line.left_bottom() + vec2(0.0, 8.0), vec2(r.width(), tall));
+    if let Origin::Control(m) = from {
+        history(ui, &cx.skin, screen, &st.traces.0[usize::from(m)], poly);
+    } else {
+        scope(ui, &cx.skin, screen, lanes, poly);
+    }
+    (resp.clicked(), r.with_min_y(screen.bottom() + 4.0))
 }
 
 /// The sixteen lanes as bars; one wide bar while all are the same.
@@ -128,7 +184,7 @@ fn macro_card(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, m: usize) {
         ui,
         cx,
         st,
-        rest.translate(vec2(0.0, 10.0)),
+        rest.translate(vec2(0.0, 6.0)),
         CONTROL.len(),
         |param| Dest::Control { index, param },
     );
@@ -174,6 +230,8 @@ fn agitate_card(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, m: usize) {
 }
 
 fn peak_card(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, m: usize) {
+    // Narrow, so that the trigger's source fits beside them.
+    const BUTTON: f32 = 48.0;
     let index = m as u8;
     let e = cx.patch.mods.peak[m];
     let shared = &cx.params.shared;
@@ -185,13 +243,19 @@ fn peak_card(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, m: usize) {
         index,
         param,
     });
-    row(ui, r.with_min_y(r.bottom() - 28.0), 8.0, |ui| {
-        if ui.add(Button::new("TRIG").height(26.0)).clicked() {
+    row(ui, r.with_min_y(r.bottom() - 28.0), 4.0, |ui| {
+        let trig = Button::new("TRIG").height(26.0).width(BUTTON);
+        if ui.add(trig).clicked() {
             shared.fire(m);
         }
         let label = if e.looped { "LOOP" } else { "ONCE" };
         if ui
-            .add(Button::new(label).height(26.0).active(e.looped))
+            .add(
+                Button::new(label)
+                    .height(26.0)
+                    .width(BUTTON)
+                    .active(e.looped),
+            )
             .clicked()
         {
             shared.edit(|p| p.mods.peak[m].looped = !e.looped);

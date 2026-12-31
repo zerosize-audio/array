@@ -138,7 +138,7 @@ impl Image {
     }
 }
 
-/// Run three frames of `draw` on a `size`-point screen at `ppp` pixels per point with
+/// Run two seconds of frames of `draw` on a `size`-point screen at `ppp` pixels per point with
 /// `skin` installed, and rasterize the last.
 pub fn render(
     skin: Skin,
@@ -152,10 +152,10 @@ pub fn render(
     let screen = Rect::from_min_size(Pos2::ZERO, size);
     let mut textures: HashMap<TextureId, Texture> = HashMap::new();
     let mut last = None;
-    for frame in 0..3 {
+    for frame in 0..120 {
         let input = egui::RawInput {
             screen_rect: Some(screen),
-            time: Some(f64::from(frame) * 0.1),
+            time: Some(f64::from(frame) / 60.0),
             viewports: std::iter::once((
                 egui::ViewportId::ROOT,
                 egui::ViewportInfo {

@@ -115,6 +115,7 @@ pub fn inspector(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
             TINY,
             skin.ink_3(),
         );
+        routes(ui, cx, st, lines.with_min_y(lines.top() + 26.0), to);
         return;
     }
     let mut scroll = ui.new_child(egui::UiBuilder::new().max_rect(lines));
@@ -135,6 +136,78 @@ pub fn inspector(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
                 }
             }
         });
+}
+
+/// What drives anything else in the slot of `to`: a click leads there.
+fn routes(ui: &Ui, cx: &Cx, st: &mut State, at: Rect, to: Dest) {
+    const COLUMNS: usize = 2;
+    const H: f32 = 22.0;
+    let Dest::Slot { slot, .. } = to else { return };
+    let mods = &cx.patch.mods;
+    let here = |d: &Dest| matches!(d, Dest::Slot { slot: s, .. } if *s == slot);
+    let mut found: Vec<(String, Dest)> = mods
+        .expressions
+        .iter()
+        .map(|e| (e.text.clone(), e.to))
+        .chain(mods.connections.iter().map(|c| (c.from.label(), c.to)))
+        .filter(|(_, d)| here(d))
+        .collect();
+    // Copies of one modulator read as one.
+    found.dedup();
+    let room = COLUMNS * (at.height() / H) as usize;
+    let more = found.len().saturating_sub(room);
+    if more > 0 {
+        found.truncate(room - 1);
+    }
+    let w = at.width() / COLUMNS as f32;
+    let place = |i: usize| {
+        Rect::from_min_size(
+            at.min + vec2(w * (i % COLUMNS) as f32, H * (i / COLUMNS) as f32),
+            vec2(w - 12.0, H),
+        )
+    };
+    for (i, (from, to)) in found.iter().enumerate() {
+        let r = place(i);
+        let id = ui.scope_id().with(("route", i));
+        let resp = ui.interact(r, id, Sense::click());
+        let [ink, name] = if resp.hovered() {
+            [cx.skin.ink; 2]
+        } else {
+            [cx.skin.ink_2(), cx.skin.accent]
+        };
+        let half = r.width() * 0.36;
+        clipped(
+            ui,
+            r.left_center(),
+            half - 8.0,
+            &name_of(*to, cx.spec(*to)),
+            TINY,
+            name,
+        );
+        clipped(
+            ui,
+            r.left_center() + vec2(half, 0.0),
+            r.width() - half,
+            from,
+            TINY,
+            ink,
+        );
+        if resp.clicked() {
+            st.focus = *to;
+        }
+    }
+    if more > 0 {
+        let r = place(found.len());
+        let text = format!("+{} MORE", more + 1);
+        label(
+            ui,
+            r.left_center(),
+            Align2::LEFT_CENTER,
+            &text,
+            TINY,
+            cx.skin.ink_3(),
+        );
+    }
 }
 
 /// One connection: its source, its depth, and a cross to cut it.
