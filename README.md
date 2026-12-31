@@ -1,10 +1,18 @@
-# ARRAY
+# Array
+
+[![CI](https://github.com/zerosize-audio/array/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zerosize-audio/array/actions/workflows/ci.yml)
 
 ![The editor](docs/media/sound.png)
 
-ARRAY is an audio effect that puts up to 16 cursors on a pad and gives each one its own voice: a string, a filter band, a tape head, a grain, a partial or a point in a room. Three slots run one engine each. Two delay-aligned paths, a modulation graph with a separate value for every cursor, and a 4x4 grid of scenes to move between hold them together.
+Array is an audio effect that puts up to 16 cursors on a pad and gives each one its own voice: a string, a filter band, a tape head, a grain, a partial or a point in a room. Three slots run one engine each. Two delay-aligned paths, a modulation graph with a separate value for every cursor, and a 4x4 grid of scenes to move between hold them together.
 
-It is built as CLAP, VST3 and, on macOS, Audio Unit. One binary holds two plugins: **Array**, an audio effect with a sidechain, and **Array MIDI**, the same effect for hosts that only send notes to plugins that ask for them.
+It is a CLAP and VST3 plugin for macOS, Windows and Linux, and an Audio Unit on macOS.
+
+**It is young.** This is version 0.1.0. It passes its automatic tests on all three systems, but it hasn't been tried in a DAW yet, so expect rough edges, and please [report](https://github.com/zerosize-audio/array/issues) what you find.
+
+[Engines](#engines) · [Install](#install) · [Using it](#using-it) · [XMOD](#xmod-modulation-between-plugins) · [Expressions](#expressions) · [Sound demos](#sound-demos) · [Building](#building) · [Contributing](#contributing) · [License](#license-and-credits)
+
+## Engines
 
 | Engine | A cursor is | X, Y, Z |
 | --- | --- | --- |
@@ -14,6 +22,28 @@ It is built as CLAP, VST3 and, on macOS, Audio Unit. One binary holds two plugin
 | GRAIN | one of 8 grain heads | delay, shift, gain |
 | TAPE | one of 32 playback heads on a varispeed tape | delay, cutoff, gain |
 | SPACE/FOLD | a moving source in a room, through a wavefolder | distance, azimuth, drive |
+
+[docs/demos.md](docs/demos.md) has 27 short examples of what they do, alone and together.
+
+## Install
+
+There are no releases yet. You can [build the plugins](#building), or take the ones that CI built: open the latest green run on the [Actions page](https://github.com/zerosize-audio/array/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess) and download the file for your system under Artifacts. GitHub asks you to sign in for that, and keeps the files for a limited time.
+
+| System | Artifact | Put the plugins in |
+| --- | --- | --- |
+| macOS 11 or newer, Apple silicon or Intel | `array-macos-universal` | `CLAP`, `VST3` and `Components` (Audio Unit) in `~/Library/Audio/Plug-Ins` |
+| Windows, 64-bit | `array-windows-x86_64` | `C:\Program Files\Common Files\CLAP` and `C:\Program Files\Common Files\VST3` |
+| Linux, x86-64, glibc 2.35 or newer | `array-linux-x86_64` | `~/.clap` and `~/.vst3` |
+
+You need only the format your DAW uses. The macOS build isn't notarized. If your DAW refuses to load it, clear the download flag of that format:
+
+```sh
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/Array.clap
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Array.vst3
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/Array.component
+```
+
+Your DAW will list two plugins. **Array** is an audio effect with a sidechain. **Array MIDI** is the same effect for hosts that only send notes to plugins that ask for them.
 
 ## Using it
 
@@ -57,20 +87,37 @@ A plugin that is moved by another waits for it. It reports the wait as latency, 
 
 A source can only be driven by those before it: the input and MIDI, then the macros, AGITATE and PEAK.
 
-## Building
+## Sound demos
 
-You need a current Rust toolchain. XMOD needs libclang to build: `libclang-dev` on Linux, LLVM on Windows. On Linux you also need the other packages listed in [ci.yml](.github/workflows/ci.yml).
+The demos are made by the plugin itself, from phrases that are made in code too, so there is no audio in this repository. This renders all 27 as WAV files:
 
 ```sh
-cargo xtask bundle array --release
+cargo run --release --example demos -- target/demos
+```
+
+Each one plays two bars dry and then all of it through the plugin. Next to demos 08 to 27 you also get the patch, as an `.array.json` file that **LOAD** on the SETUP page opens. [docs/demos.md](docs/demos.md) says what to listen for.
+
+## Building
+
+You need [Rust](https://rustup.rs) 1.97 or newer, and libclang for XMOD.
+
+- **Linux:** `sudo apt install libclang-dev libgl-dev libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev libxcb-icccm4-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxkbcommon-x11-dev libwayland-dev` (Debian and Ubuntu)
+- **Windows:** [LLVM](https://releases.llvm.org) and the Visual Studio build tools
+- **macOS:** the Xcode command line tools
+
+```sh
+git clone https://github.com/zerosize-audio/array.git
+cd array
+cargo xtask bundle array --release              # for this computer
+cargo xtask bundle-universal array --release    # for both kinds of Mac
 ```
 
 The plugins land in `target/bundled`.
 
+You can try most of it without a DAW:
+
 ```sh
-cargo test --workspace                                # debug builds abort if the audio thread allocates
 cargo run --example snapshot -- target/snapshots 2    # every page as a PNG, without a window
-cargo run --release --example demos -- target/demos   # what the factory presets do to a few phrases, as WAV files
 cargo run --example window                            # the real editor in a small CLAP host (Linux, X11)
 ```
 
@@ -97,6 +144,24 @@ Everything the audio thread needs is allocated before processing starts. The lat
 - A cell recalled by a MIDI note reaches the host's parameters only while the editor is open. The sound changes either way.
 - The Audio Unit has not been run yet. CI builds it and runs Apple's validation.
 
-## License
+## Contributing
 
-MIT or Apache-2.0, at your option.
+Bug reports and pull requests are welcome. For a bug, say which system, DAW and format you use, and attach the patch if you can (**SAVE** on the SETUP page).
+
+CI runs these on every push, and all have to pass:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+- **The audio thread** must not allocate, lock or wait. Debug builds, and so the tests, abort when it allocates.
+- **Ids are for ever.** Projects store the ids of the host's parameters and those in `src/xmod/ids.txt`. Add new ones, but don't change or reuse any.
+- **Sound changes** need a test that fails without them, as the tests next to each engine do.
+
+## License and credits
+
+The code is [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), whichever you prefer. Unless you say otherwise, what you contribute is under both. The libraries it uses keep their own licenses.
+
+Array is built on [nice-plug](https://crates.io/crates/nice-plug), [egui](https://github.com/emilk/egui), [zerosize-ui](https://github.com/zerosize-audio/ui) with the Geist fonts (SIL OFL 1.1), and [XMOD](https://github.com/zerosize-audio/mod). VST is a trademark of Steinberg Media Technologies GmbH.

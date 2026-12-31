@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use array::dsp::Processor;
+use array::dsp::{Event, Processor};
 use array::params::ArrayParams;
 use array::shared::{AudioEnds, Shared};
 use nice_plug::context::PluginApi;
@@ -75,18 +75,30 @@ impl Rig {
 
     /// Process `input` in blocks as the plugin does, and report. Returns the output.
     pub fn run(&mut self, input: &[[f32; 2]]) -> Vec<[f32; 2]> {
+        self.run_with(input, None)
+    }
+
+    /// The same, with something as long as `input` on the sidechain.
+    pub fn run_with(&mut self, input: &[[f32; 2]], side: Option<&[[f32; 2]]>) -> Vec<[f32; 2]> {
         let mut out = vec![[0.0; 2]; input.len()];
-        for (x, out) in input.chunks(64).zip(out.chunks_mut(64)) {
+        for (i, (x, out)) in input.chunks(64).zip(out.chunks_mut(64)).enumerate() {
             if let Some(cell) = self.params.shared.take_recall() {
-                self.processor.event(array::dsp::Event::Recall(cell), None);
+                self.processor.event(Event::Recall(cell), None);
             }
             let package = self.ends.patch.read();
             let live = self.params.live(package);
-            self.processor.process(&live, &package.audio, x, None, out);
+            let side = side.map(|s| &s[i * 64..][..x.len()]);
+            self.processor.process(&live, &package.audio, x, side, out);
         }
         self.processor
             .report(self.ends.telemetry.input_buffer_mut());
         self.ends.telemetry.publish();
         out
+    }
+
+    /// Something that happens before the next sample.
+    #[allow(dead_code, reason = "each user takes a part of this module")]
+    pub fn event(&mut self, event: Event) {
+        self.processor.event(event, None);
     }
 }

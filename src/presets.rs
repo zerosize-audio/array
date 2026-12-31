@@ -35,7 +35,10 @@ fn bank(engine: Engine, points: &[[f32; 3]]) -> SlotBank {
         .into()
 }
 
-fn slot(engine: Engine, points: &[[f32; 3]], knobs: &[(usize, f32)]) -> SlotScene {
+/// A slot with cursors at `points`, in the units of the engine's axes, and the default knobs but
+/// for `knobs`: which one, and its value in its unit.
+#[must_use]
+pub fn slot(engine: Engine, points: &[[f32; 3]], knobs: &[(usize, f32)]) -> SlotScene {
     let mut s = SlotScene {
         bank: bank(engine, points),
         ..SlotScene::new(engine)
@@ -46,14 +49,18 @@ fn slot(engine: Engine, points: &[[f32; 3]], knobs: &[(usize, f32)]) -> SlotScen
     s
 }
 
-fn off(engine: Engine) -> SlotScene {
+/// An empty place.
+#[must_use]
+pub fn off(engine: Engine) -> SlotScene {
     SlotScene {
         on: false,
         ..SlotScene::new(engine)
     }
 }
 
-fn preset(name: &str, topology: Topology, slots: &[SlotScene; SLOTS]) -> Preset {
+/// A preset without modulation.
+#[must_use]
+pub fn preset(name: &str, topology: Topology, slots: &[SlotScene; SLOTS]) -> Preset {
     let mut p = Preset {
         name: name.to_owned(),
         ..Preset::default()
@@ -62,7 +69,8 @@ fn preset(name: &str, topology: Topology, slots: &[SlotScene; SLOTS]) -> Preset 
     p
 }
 
-fn wire(p: &mut Preset, from: Origin, to: Dest, amount: f32) {
+/// Connect a modulator. `amount` is a share of the whole range.
+pub fn wire(p: &mut Preset, from: Origin, to: Dest, amount: f32) {
     p.mods.connections.push(Connection { from, to, amount });
 }
 
