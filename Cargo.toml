@@ -22,6 +22,7 @@ crate-type = ["cdylib", "lib"]
 nice-plug = { version = "0.4.2", features = ["assert_process_allocs"] }
 nice-plug-egui = "0.6"
 egui = { version = "0.37", default-features = false }
+egui_glow = { version = "0.37", default-features = false }
 # The Zerosize Audio UI kit. Cargo.lock has the commit; `cargo update -p zerosize-ui` moves it.
 zerosize-ui = { git = "https://github.com/zerosize-audio/ui", branch = "main" }
 zerosize-dialog = { git = "https://github.com/zerosize-audio/ui", branch = "main" }

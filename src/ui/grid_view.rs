@@ -2,10 +2,10 @@
 
 use egui::{Align2, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use nice_plug::prelude::Param;
-use zerosize_ui::{Button, Stepper, Type, metrics, translucent};
+use zerosize_ui::{Button, Stepper, Type, metrics};
 
 use super::State;
-use super::control::{Cx, TINY, label, prose, row, rule, stepper};
+use super::control::{Cx, TINY, label, prose, row, rule, stepper, tint};
 use crate::dsp::CELLS;
 use crate::dsp::scene::Scene;
 use crate::params::{GLIDE, MORPH, gesture};
@@ -86,7 +86,7 @@ pub fn cell(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, i: usize, detail: boo
         p.rect_filled(
             done,
             CornerRadius::same(metrics::RADIUS_MD),
-            translucent(skin.accent, 50),
+            tint(skin.accent, 50),
         );
     }
     p.rect_stroke(

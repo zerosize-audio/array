@@ -6,7 +6,7 @@ mod headless;
 use array::dsp::mod_dag::{Dest, Origin, Target};
 use array::dsp::spec::Engine;
 use array::params::gesture;
-use array::presets::FACTORY;
+use array::presets::{BANKS, FACTORY, find};
 use array::ui::{DESIGN, SKIN, View};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use headless::Rig;
@@ -41,8 +41,8 @@ impl Desk {
     }
 
     fn preset(&mut self, name: &str) {
-        let (_, make) = FACTORY.iter().find(|(n, _)| *n == name).expect("a preset");
-        self.rig.params.apply(&self.rig.gui.param_setter(), make());
+        let preset = find(name).expect("a preset").make();
+        self.rig.params.apply(&self.rig.gui.param_setter(), preset);
         self.frame(vec![]);
     }
 
@@ -159,7 +159,7 @@ const UNDO: Pos2 = pos2(977.0, 30.0);
 
 /// The middle of a snapshot in the header; 32 further down is the slider.
 fn snap(i: usize) -> Pos2 {
-    pos2(429.0 + 40.0 * i as f32, 21.0)
+    pos2(422.0 + 40.0 * i as f32, 21.0)
 }
 
 /// Where the first cursor of INIT is.
@@ -479,4 +479,29 @@ fn the_xmod_page_leaves_the_sound_alone() {
     desk.modifiers = Modifiers::COMMAND;
     desk.key(Key::Z);
     assert_ne!(desk.rig.params.sound(), sound);
+}
+
+/// The name in the header, and the first row of the list under it.
+const PRESET: Pos2 = pos2(247.0, 30.0);
+
+#[test]
+fn a_preset_is_chosen_from_a_bank() {
+    let mut d = Desk::new();
+    let name = |d: &Desk| d.rig.params.shared.read(|p| p.name.clone());
+    let next = PRESET + vec2(82.0, 0.0);
+    d.click(next);
+    assert_eq!(name(&d), FACTORY[1].name);
+    d.click(PRESET);
+    d.frame(vec![]);
+    let row = |i: f32| pos2(0.0, 174.0 + 32.0 * i);
+    d.click(row(2.0) + vec2(230.0, 0.0));
+    d.click(row(3.0) + vec2(500.0, 0.0));
+    assert_eq!(name(&d), BANKS[2].presets[3].name);
+    // It stays for the next one, until a click beside it.
+    d.click(row(4.0) + vec2(500.0, 0.0));
+    assert_eq!(name(&d), BANKS[2].presets[4].name);
+    d.click(pos2(100.0, 800.0));
+    d.frame(vec![]);
+    d.click(row(5.0) + vec2(500.0, 0.0));
+    assert_eq!(name(&d), BANKS[2].presets[4].name);
 }

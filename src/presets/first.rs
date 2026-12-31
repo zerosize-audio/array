@@ -1,78 +1,56 @@
-//! The factory presets.
+//! The first six: one for each way through the slots, and every engine at least once.
 
-use crate::dsp::cursor::{Point, SlotBank};
-use crate::dsp::mod_dag::{Connection, Dest, Origin, Target, Trigger, agitate, control, peak};
-use crate::dsp::scene::{SLOTS, SlotScene};
+use super::prelude::Factory;
+use super::{off, preset, slot, wire};
+use crate::dsp::mod_dag::{Dest, Origin, Target, Trigger, agitate, control, peak};
 use crate::dsp::spec::{Engine, Topology, knob};
 use crate::state::Preset;
 
-/// A name and what makes the preset.
-pub type Factory = (&'static str, fn() -> Preset);
-
-/// Their names, in the order of the menu, with what makes them.
-pub const FACTORY: [Factory; 7] = [
-    ("INIT", Preset::default),
-    ("GLASS SWARM", glass_swarm),
-    ("TAPE CHOIR", tape_choir),
-    ("CANON GRAINS", canon_grains),
-    ("COMB VOWELS", comb_vowels),
-    ("RED SPIRAL", red_spiral),
-    ("CARVED AIR", carved_air),
+/// The presets that show what each engine is for.
+pub const PRESETS: [Factory; 7] = [
+    Factory::new(
+        "INIT",
+        "One string, one tape, one room. A place to begin.",
+        (0.0, 0.0),
+        Preset::default,
+    ),
+    Factory::new(
+        "GLASS SWARM",
+        "Detuned strings that drift apart, in a tape's echoes.",
+        (-2.8, 6.0),
+        glass_swarm,
+    ),
+    Factory::new(
+        "TAPE CHOIR",
+        "Eight taps with filters that open with the playing.",
+        (-1.5, 4.8),
+        tape_choir,
+    ),
+    Factory::new(
+        "CANON GRAINS",
+        "Six heads that follow MACRO 1, one after another.",
+        (-4.0, 6.8),
+        canon_grains,
+    ),
+    Factory::new(
+        "COMB VOWELS",
+        "Combs that ring on the pitch they hear.",
+        (-1.4, 5.5),
+        comb_vowels,
+    ),
+    Factory::new(
+        "RED SPIRAL",
+        "A loop that shifts a little further each time.",
+        (-4.7, 7.0),
+        red_spiral,
+    ),
+    Factory::new(
+        "CARVED AIR",
+        "Bands that open and close beside pure partials.",
+        (-7.5, 5.1),
+        carved_air,
+    ),
 ];
-
-/// Values in the units of the engine's axes.
-fn bank(engine: Engine, points: &[[f32; 3]]) -> SlotBank {
-    let [x, y, z] = engine.axes();
-    points
-        .iter()
-        .map(|p| Point {
-            x: x.map.norm(p[0]),
-            y: y.map.norm(p[1]),
-            z: z.map.norm(p[2]),
-            flag: false,
-        })
-        .collect::<Vec<_>>()
-        .into()
-}
-
-/// A slot with cursors at `points`, in the units of the engine's axes, and the default knobs but
-/// for `knobs`: which one, and its value in its unit.
-#[must_use]
-pub fn slot(engine: Engine, points: &[[f32; 3]], knobs: &[(usize, f32)]) -> SlotScene {
-    let mut s = SlotScene {
-        bank: bank(engine, points),
-        ..SlotScene::new(engine)
-    };
-    for (k, v) in knobs {
-        s.knobs[*k] = engine.knobs()[*k].map.norm(*v);
-    }
-    s
-}
-
-/// An empty place.
-#[must_use]
-pub fn off(engine: Engine) -> SlotScene {
-    SlotScene {
-        on: false,
-        ..SlotScene::new(engine)
-    }
-}
-
-/// A preset without modulation.
-#[must_use]
-pub fn preset(name: &str, topology: Topology, slots: &[SlotScene; SLOTS]) -> Preset {
-    let mut p = Preset {
-        name: name.to_owned(),
-        ..Preset::default()
-    };
-    (p.scene.topology, p.scene.slots) = (topology, *slots);
-    p
-}
-
-/// Connect a modulator. `amount` is a share of the whole range.
-pub fn wire(p: &mut Preset, from: Origin, to: Dest, amount: f32) {
-    p.mods.connections.push(Connection { from, to, amount });
-}
 
 /// Detuned glass strings that drift apart, in a tape's echoes and a wide room.
 fn glass_swarm() -> Preset {
@@ -282,54 +260,4 @@ fn carved_air() -> Preset {
         wire(&mut p, Origin::Agitate(0), Dest::slot(0, Target::Z), 0.3);
     }
     p
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::dsp::engines::testing::{noise, rms, sine};
-    use crate::dsp::{Live, Processor, Rings};
-    use crate::params::GAIN;
-    use crate::state::Patch;
-
-    #[test]
-    fn every_preset_loads_as_it_was_made() {
-        for (name, make) in FACTORY {
-            let p = make();
-            assert_eq!(p.name, name);
-            let text = p.to_json().expect("serialises");
-            let back = Preset::from_json(&text).expect("reads");
-            // Nothing was refused as impossible.
-            assert_eq!(back.to_json().expect("serialises"), text, "{name}");
-        }
-    }
-
-    #[test]
-    fn every_preset_sounds_and_stays_in_bounds() {
-        const SR: f32 = 48_000.0;
-        let mut x = sine(48_000, 220.0, SR, 0.3);
-        x.extend(noise(48_000, 3).iter().map(|v| v.map(|v| v * 0.3)));
-        for (name, make) in FACTORY {
-            let p = make();
-            let patch = Patch {
-                mods: p.mods.clone(),
-                ..Patch::default()
-            };
-            let mut live = Live {
-                scene: p.scene,
-                mix: 1.0,
-                gain: GAIN.map.value(p.gain),
-                ..Live::default()
-            };
-            live.play.controls = p.macros;
-            let mut engine = Processor::new(SR, Rings::new(2.0, SR));
-            let mut out = vec![[0.0; 2]; x.len()];
-            engine.process(&live, &patch.compile(), &x, None, &mut out);
-            let left: Vec<f32> = out.iter().map(|v| v[0]).collect();
-            let peak = out.iter().flatten().fold(0.0_f32, |m, v| m.max(v.abs()));
-            let level = rms(&left[24_000..]);
-            assert!(level > 0.005, "{name} is silent: {level}");
-            assert!(peak < 4.0, "{name} peaks at {peak}");
-        }
-    }
 }

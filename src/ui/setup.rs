@@ -1,7 +1,7 @@
 //! SETUP: what is set once and left alone.
 
 use egui::{Align2, Rect, Ui, pos2, vec2};
-use zerosize_ui::{Button, Stepper, Type, metrics};
+use zerosize_ui::{Button, Capsule, Stepper, Type, metrics};
 
 use super::State;
 use super::control::{Cx, choice, clipped, label, prose, row, rule};
@@ -56,6 +56,14 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         }
     });
     about(ui, line(left, 1), "Or drag the lower right corner.");
+    row(ui, line(left, 2), 0.0, |ui| {
+        let mut has_station = cx.patch.has_station;
+        if ui.add(Capsule::new(&mut has_station, "STATION")).changed() {
+            shared.edit(|p| p.has_station = has_station);
+        }
+    });
+    let below = line(left, 2).translate(vec2(0.0, 8.0));
+    about(ui, below, "The space station behind the pages.");
 
     head(ui, right, "PRESET FILE");
     clipped(

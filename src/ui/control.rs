@@ -6,9 +6,7 @@ use egui::{
 };
 use nice_plug::prelude::{Enum, EnumParam, FloatParam, Param, ParamSetter};
 use zerosize_ui::text::{ellipsize, mono, resolve_in};
-use zerosize_ui::{
-    Knob, KnobSize, Skin, Slider, Stepper, Type, entry, metrics, paint_tracked, translucent,
-};
+use zerosize_ui::{Knob, KnobSize, Skin, Slider, Stepper, Type, entry, metrics, paint_tracked};
 
 use super::State;
 use crate::dsp::Telemetry;
@@ -207,6 +205,14 @@ impl Cx<'_> {
     }
 }
 
+/// `color` that covers `alpha` of what is under it. The kit's `translucent` is made for glows on
+/// dark grounds, and changes the hue on a light one.
+pub fn tint(color: Color32, alpha: u8) -> Color32 {
+    let by = f32::from(alpha) / 255.0;
+    let [r, g, b, _] = color.to_array().map(|c| (f32::from(c) * by).round() as u8);
+    Color32::from_rgba_premultiplied(r, g, b, alpha)
+}
+
 /// Tracked text at `at`.
 pub fn label(ui: &Ui, at: Pos2, align: Align2, text: &str, style: Type, color: Color32) {
     paint_tracked(ui.painter(), at, align, text, style, color);
@@ -400,12 +406,12 @@ pub fn target(ui: &Ui, cx: &Cx, st: &mut State, rect: Rect, to: Dest) {
     let color = if over {
         cx.skin.accent
     } else {
-        translucent(cx.skin.accent, 90)
+        tint(cx.skin.accent, 90)
     };
     ui.painter().rect(
         rect,
         CornerRadius::same(metrics::RADIUS_LG),
-        translucent(cx.skin.accent, if over { 40 } else { 0 }),
+        tint(cx.skin.accent, if over { 40 } else { 0 }),
         Stroke::new(1.0_f32, color),
         StrokeKind::Inside,
     );

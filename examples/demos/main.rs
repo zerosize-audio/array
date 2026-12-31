@@ -13,10 +13,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use array::dsp::Event;
-use array::params::GAIN;
-use array::presets::FACTORY;
-use array::state::{Preset, wav};
+use array::presets::{BANKS, Bank, Factory, find};
+use array::state::wav;
 use headless::{Rig, SR};
+use patches::PATCHES;
 use sources::{
     Audio, BEAT, arpeggio, bass, bells, chords, drums, flute, over, piano, samples, stabs, sticks,
     strum, voice, wind,
@@ -34,7 +34,7 @@ type Gesture = fn(f32) -> f32;
 
 struct Demo {
     file: &'static str,
-    patch: fn() -> Preset,
+    patch: &'static Factory,
     source: fn(usize) -> Audio,
     side: Option<fn(usize) -> Audio>,
     gesture: Gesture,
@@ -45,10 +45,10 @@ struct Demo {
 }
 
 impl Demo {
-    fn new(file: &'static str, patch: fn() -> Preset, source: fn(usize) -> Audio) -> Self {
+    fn new(file: &'static str, patch: &str, source: fn(usize) -> Audio) -> Self {
         Self {
             file,
-            patch,
+            patch: named(patch),
             source,
             side: None,
             gesture: |_| 0.0,
@@ -83,7 +83,7 @@ impl Demo {
     /// its tail.
     fn render(&self) -> Audio {
         let mut rig = Rig::new();
-        let patch = (self.patch)();
+        let patch = self.patch.make();
         rig.params.apply(&rig.gui.param_setter(), patch);
         let mut source = (self.source)(BARS);
         // The last notes would go on.
@@ -144,36 +144,77 @@ impl Demo {
     }
 }
 
-fn factory(name: &str) -> Preset {
-    let found = FACTORY.iter().find(|(n, _)| *n == name);
-    found.expect("a factory preset").1()
+fn named(name: &str) -> &'static Factory {
+    let own = || PATCHES.iter().find(|f| f.name == name);
+    find(name).or_else(own).expect("a patch")
 }
 
-/// OUT for each scene of the tour, in dB: they answer the same loop at very different levels.
-const TRIM: [f32; 6] = [0.0, 1.0, 1.0, -8.0, 3.0, -5.0];
+/// All presets of a bank one after another, two bars each. MACRO 1 stays down for the first,
+/// and goes all the way up over the second.
+fn reel(bank: &Bank) -> Audio {
+    let bars = 2;
+    let mut reel = Vec::new();
+    for (i, factory) in bank.presets.iter().enumerate() {
+        let source = match (bank.name, i % 3) {
+            ("DIRT", 0) => bass,
+            ("VOICES", _) | ("FILTERS" | "PLAYED", 2) => voice,
+            ("STRINGS" | "PLAYED", 0) | (_, 1) => drums,
+            ("ECHOES" | "RHYTHM", _) => stabs,
+            ("GRAINS" | "LOOPS", 0) => piano,
+            (_, 0) => chords,
+            _ => arpeggio,
+        };
+        let fit = |mut x: Audio, to: f32| {
+            x.resize(samples((bars as f32 + 0.5) * BAR), [0.0; 2]);
+            level(&mut x, to);
+            x
+        };
+        let (x, side) = (fit(source(bars), 0.11), fit(drums(bars), 0.11));
+        let mut rig = Rig::new();
+        rig.params.apply(&rig.gui.param_setter(), factory.make());
+        let bar = samples(BAR);
+        let mut out = Vec::with_capacity(x.len());
+        for (i, (x, side)) in x.chunks(STEP).zip(side.chunks(STEP)).enumerate() {
+            let from = i * STEP;
+            if from.is_multiple_of(bar) {
+                let note = [57, 60, 52][from / bar];
+                rig.event(Event::NoteOn {
+                    note,
+                    velocity: 0.8,
+                });
+            }
+            let at = (from as f32 / bar as f32 - 1.0).clamp(0.0, 1.0);
+            rig.gui
+                .param_setter()
+                .set_parameter(&rig.params.macros[0].value, at);
+            out.extend(rig.run_with(x, Some(side)));
+        }
+        fade_out(&mut out, 0.6);
+        level(&mut out, 0.11);
+        reel.extend(out);
+    }
+    reel
+}
 
 /// One loop through all the scenes of GRID, one after another.
 fn tour() -> Audio {
+    // Without INIT.
+    let scenes = &BANKS[0].presets[1..];
     let mut rig = Rig::new();
     let set = rig.gui.param_setter();
-    rig.params.apply(&set, FACTORY[1].1());
+    rig.params.apply(&set, scenes[0].make());
     set.set_parameter(&rig.params.mix, 0.7);
-    for (cell, (_, make)) in FACTORY.iter().enumerate().skip(1) {
-        let scene = Box::new(make().scene);
-        rig.params.shared.edit(|p| p.grid[cell - 1] = Some(scene));
+    for (cell, factory) in scenes.iter().enumerate() {
+        let scene = Box::new(factory.make().scene);
+        rig.params.shared.edit(|p| p.grid[cell] = Some(scene));
     }
-    let bars = 2 * (FACTORY.len() - 1);
+    let bars = 2 * scenes.len();
     let mut x = over(arpeggio(bars), &drums(bars));
     x.resize(x.len() + samples(4.0), [0.0; 2]);
     let mut out = Vec::with_capacity(x.len());
     for (i, two_bars) in x.chunks(samples(8.0 * BEAT)).enumerate() {
-        if i > 0 && i < FACTORY.len() - 1 {
+        if i > 0 && i < scenes.len() {
             rig.params.shared.recall(i);
-        }
-        if let Some(trim) = TRIM.get(i) {
-            rig.gui
-                .param_setter()
-                .set_parameter(&rig.params.gain, GAIN.map.norm(10.0_f32.powf(trim / 20.0)));
         }
         out.extend(rig.run(two_bars));
     }
@@ -205,60 +246,50 @@ fn level(x: &mut Audio, to: f32) {
 fn demos() -> Vec<Demo> {
     vec![
         // The macro bends the strings away from their harmonics.
-        Demo::new(
-            "01-glass-swarm-arpeggio",
-            || factory("GLASS SWARM"),
-            arpeggio,
-        )
-        .gesture(|t| (t * 2.0 - 1.0).max(0.0)),
-        Demo::new("02-tape-choir-chords", || factory("TAPE CHOIR"), chords),
+        Demo::new("01-glass-swarm-arpeggio", "GLASS SWARM", arpeggio)
+            .gesture(|t| (t * 2.0 - 1.0).max(0.0)),
+        Demo::new("02-tape-choir-chords", "TAPE CHOIR", chords),
         // Every head follows this one after another.
-        Demo::new(
-            "03-canon-grains-arpeggio",
-            || factory("CANON GRAINS"),
-            arpeggio,
-        )
-        .gesture(|t| 0.5 - 0.5 * (t * 3.0 * TAU).cos()),
-        Demo::new("04-comb-vowels-voice", || factory("COMB VOWELS"), voice),
-        Demo::new("05-red-spiral-drums", || factory("RED SPIRAL"), drums),
-        Demo::new(
-            "06-carved-air-chords-and-drums",
-            || factory("CARVED AIR"),
-            |bars| over(chords(bars), &drums(bars)),
-        ),
-        Demo::new("08-piano-halo", patches::piano_halo, piano),
-        Demo::new("09-drum-harp", patches::drum_harp, drums).notes(&[57, 53, 60, 55]),
-        Demo::new("10-robot-choir", patches::robot_choir, voice),
-        Demo::new("11-drum-gate", patches::drum_gate, chords).side(drums),
+        Demo::new("03-canon-grains-arpeggio", "CANON GRAINS", arpeggio)
+            .gesture(|t| 0.5 - 0.5 * (t * 3.0 * TAU).cos()),
+        Demo::new("04-comb-vowels-voice", "COMB VOWELS", voice),
+        Demo::new("05-red-spiral-drums", "RED SPIRAL", drums),
+        Demo::new("06-carved-air-chords-and-drums", "CARVED AIR", |bars| {
+            over(chords(bars), &drums(bars))
+        }),
+        Demo::new("08-piano-halo", "PIANO HALO", piano),
+        Demo::new("09-drum-harp", "DRUM HARP", drums).notes(&[57, 53, 60, 55]),
+        Demo::new("10-robot-choir", "ROBOT CHOIR", voice),
+        Demo::new("11-drum-gate", "DRUM GATE", chords).side(drums),
         // From one to the other and halfway back.
-        Demo::new("12-voice-to-guitar", patches::voice_to_guitar, voice)
+        Demo::new("12-voice-to-guitar", "VOICE TO GUITAR", voice)
             .side(strum)
             .gesture(|t| (t * 1.6 - 0.2).clamp(0.0, 1.0) - (t * 4.0 - 3.4).clamp(0.0, 0.5)),
-        Demo::new("13-frozen-bells", patches::frozen_bells, bells),
-        Demo::new("14-shimmer-piano", patches::shimmer, piano),
+        Demo::new("13-frozen-bells", "FROZEN BELLS", bells),
+        Demo::new("14-shimmer-piano", "SHIMMER", piano),
         // A finger on the tape at the end of every other bar.
-        Demo::new("15-tape-stop", patches::tape_stop, drums).gesture(|t| {
+        Demo::new("15-tape-stop", "TAPE STOP", drums).gesture(|t| {
             let bars = (t * BARS as f32) % 2.0;
             ((bars - 1.4) * 2.5).clamp(0.0, 1.0)
         }),
-        Demo::new("16-dub-stabs", patches::dub_stabs, stabs)
+        Demo::new("16-dub-stabs", "DUB STABS", stabs)
             .gesture(|t| 0.5 - 0.5 * (t * 2.0 * TAU).cos()),
-        Demo::new("17-flute-orbit", patches::flute_orbit, flute),
-        Demo::new("18-fold-bass", patches::fold_bass, bass).gesture(|t| t),
-        Demo::new("19-band-fan", patches::band_fan, |bars| {
+        Demo::new("17-flute-orbit", "FLUTE ORBIT", flute),
+        Demo::new("18-fold-bass", "FOLD BASS", bass).gesture(|t| t),
+        Demo::new("19-band-fan", "BAND FAN", |bars| {
             over(chords(bars), &drums(bars))
         })
         .gesture(|t| 0.5 - 0.5 * (t * 2.0 * TAU).cos()),
-        Demo::new("20-inside-out-voice", patches::inside_out, voice)
+        Demo::new("20-inside-out-voice", "INSIDE OUT", voice)
             .gesture(|t| (t * 1.4 - 0.2).clamp(0.0, 1.0)),
-        Demo::new("21-broken-drums", patches::broken_drums, drums),
-        Demo::new("22-backwards-guitar", patches::backwards, strum),
-        Demo::new("23-metal-bars", patches::metal_bars, sticks),
-        Demo::new("24-low-shadow", patches::low_shadow, flute),
-        Demo::new("25-wind-harp", patches::wind_harp, wind).touring(),
-        Demo::new("26-sixteen-heads", patches::sixteen_heads, arpeggio)
+        Demo::new("21-broken-drums", "BROKEN DRUMS", drums),
+        Demo::new("22-backwards-guitar", "BACKWARDS", strum),
+        Demo::new("23-metal-bars", "METAL BARS", sticks),
+        Demo::new("24-low-shadow", "LOW SHADOW", flute),
+        Demo::new("25-wind-harp", "WIND HARP", wind).touring(),
+        Demo::new("26-sixteen-heads", "SIXTEEN HEADS", arpeggio)
             .gesture(|t| (t * 1.8 - 0.4).clamp(0.0, 1.0) - (t * 8.0 - 7.0).max(0.0)),
-        Demo::new("27-two-streams", patches::two_streams, |bars| {
+        Demo::new("27-two-streams", "TWO STREAMS", |bars| {
             over(drums(bars), &bass(bars))
         })
         .side(chords),
@@ -270,7 +301,7 @@ fn main() {
     let dir = PathBuf::from(args.next().unwrap_or_else(|| "target/demos".to_owned()));
     let wanted = args.next().unwrap_or_default();
     std::fs::create_dir_all(&dir).expect("the directory");
-    let save = |file: &str, audio: &Audio| {
+    let save = &|file: &str, audio: &Audio| {
         let path = dir.join(format!("{file}.wav"));
         std::fs::write(&path, wav(audio, SR as u32)).expect("the file");
         println!("{}", path.display());
@@ -286,14 +317,21 @@ fn main() {
             s.spawn(|| {
                 while let Some(demo) = demos.get(next.fetch_add(1, Ordering::Relaxed)) {
                     save(demo.file, &demo.render());
-                    let patch = (demo.patch)();
-                    if !FACTORY.iter().any(|(name, _)| *name == patch.name) {
+                    let patch = demo.patch.make();
+                    if find(&patch.name).is_none() {
                         let path = dir.join(format!("{}.array.json", demo.file));
                         let text = patch.to_json().expect("a patch as text");
                         std::fs::write(path, text).expect("the file");
                     }
                 }
             });
+        }
+        // Without the originals, which have demos of their own.
+        for (i, bank) in BANKS.iter().enumerate().skip(1) {
+            let file = format!("presets-{i:02}-{}", bank.name.to_lowercase());
+            if file.contains(&wanted) {
+                s.spawn(move || save(&file, &reel(bank)));
+            }
         }
         if "07-grid-tour".contains(&wanted) {
             s.spawn(|| save("07-grid-tour", &tour()));

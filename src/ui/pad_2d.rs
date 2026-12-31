@@ -7,11 +7,11 @@
 use egui::{
     Align2, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
-use zerosize_ui::{Button, Capsule, Stepper, Type, metrics, translucent};
+use zerosize_ui::{Button, Capsule, Stepper, Type, metrics};
 
 use super::State;
 use super::analyzer;
-use super::control::{Cx, TINY, Typed, clipped, is_locked, label, row, target};
+use super::control::{Cx, TINY, Typed, clipped, is_locked, label, row, target, tint};
 use super::scales::{ROOTS, SCALES, Spread, Tones, distribute, scatter};
 use crate::dsp::cursor::{Point, SlotBank};
 use crate::dsp::engines::{Frame, chisel};
@@ -333,7 +333,7 @@ fn pull(clip: &egui::Painter, cx: &Cx, st: &State, resp: &egui::Response, base: 
         clip.rect(
             Rect::from_two_pos(from, to),
             0.0,
-            translucent(skin.accent, 24),
+            tint(skin.accent, 24),
             Stroke::new(1.0_f32, skin.accent),
             StrokeKind::Inside,
         );
@@ -370,7 +370,7 @@ fn aura(p: &egui::Painter, cx: &Cx, plane: Plane, s: usize, i: usize, n: usize) 
     if glow > 0.02 {
         // A crowd adds up to about as much light as a few.
         let share = 26.0 * glow / (n as f32).sqrt();
-        let color = translucent(cx.skin.accent, share.max(3.0) as u8);
+        let color = tint(cx.skin.accent, share.max(3.0) as u8);
         for k in 1..=STEPS {
             let r = (12.0 + 22.0 * glow) * k as f32 / STEPS as f32;
             p.circle_filled(there, r, color);
@@ -737,7 +737,7 @@ fn response(p: &egui::Painter, cx: &Cx, plane: Plane, f: &Frame) {
         Stroke::new(1.0_f32, cx.skin.line()),
     );
     let floor = plane.0.bottom();
-    p.add(under(&line, floor, translucent(cx.skin.accent, 9)));
+    p.add(under(&line, floor, tint(cx.skin.accent, 9)));
     p.add(Shape::line(line, Stroke::new(1.5_f32, cx.skin.ink_2())));
 }
 
@@ -764,7 +764,7 @@ fn spectrum(p: &egui::Painter, cx: &Cx, plane: Plane, map: Map, heard: &[f32]) {
             plane.at(x, 1.0 - (db / analyzer::FLOOR).clamp(0.0, 1.0))
         })
         .collect();
-    p.add(under(&line, plane.0.bottom(), translucent(cx.skin.ink, 5)));
+    p.add(under(&line, plane.0.bottom(), tint(cx.skin.ink, 5)));
 }
 
 /// Round values of the X axis along the upper edge.
@@ -844,7 +844,7 @@ fn combs(
             let alpha = (fade * (50.0 + 150.0 * ring)) as u8;
             p.line_segment(
                 [top, top - vec2(0.0, height)],
-                Stroke::new(1.0_f32, translucent(cx.skin.ink_3(), alpha)),
+                Stroke::new(1.0_f32, tint(cx.skin.ink_3(), alpha)),
             );
         }
     }
@@ -876,7 +876,7 @@ fn partials(
             p.hline(
                 at.x - half..=at.x + half,
                 at.y,
-                Stroke::new(1.0_f32, translucent(cx.skin.ink_3(), alpha)),
+                Stroke::new(1.0_f32, tint(cx.skin.ink_3(), alpha)),
             );
         }
     }

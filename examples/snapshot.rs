@@ -4,11 +4,14 @@
 
 #[path = "support/headless.rs"]
 mod headless;
+#[path = "support/station.rs"]
+mod station;
 mod support;
 
+use station::Draft;
 use std::path::PathBuf;
 
-use array::presets::FACTORY;
+use array::presets::{BANKS, FACTORY};
 use array::ui::{DESIGN, SKIN, TABS, View};
 use headless::{Rig, SR};
 use zerosize_xmod::{Address, Panel, Studio};
@@ -81,9 +84,9 @@ fn main() {
     for (name, preset, tab, slot) in shots {
         let mut rig = Rig::new();
         let set = rig.gui.param_setter();
-        rig.params.apply(&set, FACTORY[preset].1());
-        for (cell, (_, make)) in FACTORY.iter().enumerate().skip(1) {
-            let scene = Box::new(make().scene);
+        rig.params.apply(&set, FACTORY[preset].make());
+        for (cell, factory) in BANKS[0].presets.iter().enumerate().skip(1) {
+            let scene = Box::new(factory.make().scene);
             rig.params.shared.edit(|p| p.grid[cell - 1] = Some(scene));
         }
         rig.run(&music);
@@ -100,9 +103,15 @@ fn main() {
         let mut view = View::new(rig.params.clone());
         view.open(tab, slot);
         let size = egui::vec2(DESIGN.0 as f32, DESIGN.1 as f32);
+        let mut station = Draft {
+            shot: view.shot(),
+            size,
+            scale,
+            texture: None,
+        };
         let mut at = 0;
         let image = support::render(SKIN, size, scale, |ui| {
-            zerosize_ui::faceplate(ui);
+            zerosize_ui::faceplate_with(ui, tab, &mut [&mut station]);
             view.draw(ui, &rig.gui);
             // Time passes between frames: the tracks and levels need some.
             rig.run(&music[at..at + FRAME]);

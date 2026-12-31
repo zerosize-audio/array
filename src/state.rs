@@ -264,6 +264,8 @@ pub struct Patch {
     pub root: u8,
     /// The editor's size, 1 being its design size.
     pub zoom: f32,
+    /// Whether the space station is behind the pages.
+    pub has_station: bool,
 }
 
 impl Default for Patch {
@@ -281,6 +283,7 @@ impl Default for Patch {
             scale: String::new(),
             root: 0,
             zoom: 1.0,
+            has_station: true,
         }
     }
 }

@@ -378,6 +378,7 @@ impl ArrayParams {
             scale: p.scale.clone(),
             root: p.root,
             zoom: p.zoom,
+            has_station: p.has_station,
             ..Patch::default()
         });
         self.shared.load(Patch {

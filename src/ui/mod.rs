@@ -2,6 +2,8 @@
 //! patch and what the audio thread last reported.
 
 mod analyzer;
+mod backdrop;
+mod browser;
 mod control;
 mod files;
 mod grid_view;
@@ -14,6 +16,7 @@ mod setup;
 mod slot_panel;
 mod snaps;
 mod sources;
+pub mod station;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,22 +29,24 @@ use nice_plug_egui::{
     EguiEditor, EguiEditorState, EguiNiceSettings, Frame, NiceEguiApp, RepaintNotifier, baseview,
     create_egui_editor,
 };
-use zerosize_ui::{Button, Capsule, Header, Skin, Spread, Stepper, TabBar, Type, metrics, window};
+use zerosize_ui::{Button, Capsule, Header, Skin, Spread, TabBar, metrics, window};
 
 use crate::dsp::cursor::Rng;
 use crate::dsp::mod_dag::{Dest, Origin, Target};
 use crate::params::{ArrayParams, GAIN, UNIT};
-use crate::presets::FACTORY;
 use crate::state::Patch;
 use analyzer::Analyzer;
+use backdrop::Station;
 use control::{Cx, TINY, Typed, prose, rule, stepper};
 use files::{Done, Job};
 use history::History;
 use modulation::Traces;
 use pad_2d::Pad;
+use station::Shot;
 
-/// Pine and rose: no other instrument of the family looks like this.
-pub const SKIN: Skin = Skin::from_hex(0x0B_2E_2B, 0xE9_F5_EF, 0xFF_6F_B5).with_danger(0xFF_B0_7A);
+/// Black on white, and blue for what is chosen or moves: no other instrument of the family looks
+/// like this.
+pub const SKIN: Skin = Skin::from_hex(0xFF_FF_FF, 0x0A_0A_0A, 0x1F_45_FF);
 /// The size everything is laid out for.
 pub const DESIGN: (u32, u32) = (1280, 960);
 
@@ -78,6 +83,8 @@ struct State {
     /// What the line at the bottom says.
     info: &'static str,
     history: History,
+    /// The bank of presets that is open.
+    bank: Option<usize>,
     /// Where the morph slider was left.
     morph: Option<f32>,
     targets: Vec<(Rect, Origin, Dest)>,
@@ -114,6 +121,7 @@ impl Default for State {
             hot: None,
             info: "",
             history: History::default(),
+            bank: None,
             morph: None,
             targets: Vec::new(),
             typed: None,
@@ -168,6 +176,19 @@ impl View {
         self.state.tab = tab;
         self.state.slot = slot;
         self.state.focus = self.params.shared.read(|p| first(p, slot));
+    }
+
+    /// What the camera behind the page looks at.
+    #[must_use]
+    pub fn shot(&self) -> Shot {
+        match self.state.tab {
+            SOUND => Shot::sound(self.state.slot),
+            MODULATION => Shot::MODULATION,
+            XMOD => Shot::XMOD,
+            GRID => Shot::GRID,
+            ANALYZER => Shot::ANALYZER,
+            _ => Shot::SETUP,
+        }
     }
 
     /// Draw one frame on a [`DESIGN`]-sized area and act on its input.
@@ -277,7 +298,7 @@ fn header(ui: &mut Ui, cx: &Cx, st: &mut State) {
     Header::new("ARRAY").show(
         ui,
         |ui| {
-            presets(ui, cx);
+            browser::show(ui, cx, st);
             snaps::show(ui, cx, st);
             stepper(ui, &cx.set, &p.mix, &UNIT, "MIX");
             stepper(ui, &cx.set, &p.gain, &GAIN, "OUT");
@@ -304,27 +325,6 @@ fn header(ui: &mut Ui, cx: &Cx, st: &mut State) {
     }
     if let Some(forward) = undo {
         history::step(cx, st, forward);
-    }
-}
-
-fn presets(ui: &mut Ui, cx: &Cx) {
-    let own = FACTORY.iter().position(|(n, _)| *n == cx.patch.name);
-    // A sound that is not in the menu goes before it.
-    let mut i = own.map_or(-1, |i| i as i32);
-    let first = i.min(0);
-    let name = |i: i32| match usize::try_from(i) {
-        Ok(i) => FACTORY[i].0.to_owned(),
-        Err(_) => cx.patch.name.to_uppercase(),
-    };
-    let stepper = Stepper::new(&mut i, first..=FACTORY.len() as i32 - 1)
-        .caption("PRESET")
-        .format(&name)
-        .style(Type::VALUE_SM)
-        .list(FACTORY.len() + 1);
-    if ui.add(stepper).changed()
-        && let Ok(i) = usize::try_from(i)
-    {
-        cx.params.apply(&cx.set, FACTORY[i].1());
     }
 }
 
@@ -388,6 +388,7 @@ fn note(ui: &Ui, cx: &Cx, st: &mut State) {
 /// The page in the host's window.
 pub struct App {
     view: View,
+    station: Station,
     gui: Option<GuiContext>,
     /// The first frame of a window asks for the size of the project.
     opening: bool,
@@ -401,6 +402,7 @@ impl NiceEguiApp for App {
         _frame: &mut Frame,
     ) -> Result<(), baseview::HandlerError> {
         zerosize_ui::install(&ctx, SKIN);
+        self.station.reset();
         self.gui = Some(gui);
         self.opening = true;
         Ok(())
@@ -412,7 +414,7 @@ impl NiceEguiApp for App {
         let logical = frame.baseview_window().size().logical;
         let size = (logical.width.round() as u32, logical.height.round() as u32);
         window::apply_zoom(ui.ctx(), size, DESIGN);
-        let zoom = shared.read(|p| p.zoom);
+        let (zoom, has_station) = shared.read(|p| (p.zoom, p.has_station));
         let wanted = window::scaled_size(DESIGN, zoom);
         if std::mem::take(&mut self.opening) && size != wanted {
             window::request_size(ui.ctx(), wanted);
@@ -422,7 +424,10 @@ impl NiceEguiApp for App {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                zerosize_ui::faceplate(ui);
+                self.station.is_visible = has_station;
+                self.station.look(self.view.shot());
+                let page = self.view.state.tab;
+                zerosize_ui::faceplate_with(ui, page, &mut [&mut self.station]);
                 self.view.draw(ui, gui);
                 let grip = window::resize_grip(ui, size, DESIGN, 1.0);
                 if let Some(size) = grip.request {
@@ -470,6 +475,7 @@ pub fn editor(params: Arc<ArrayParams>) -> Option<EguiEditor<App>> {
         settings,
         App {
             view: View::new(params),
+            station: Station::default(),
             gui: None,
             opening: true,
         },

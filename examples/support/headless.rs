@@ -73,6 +73,7 @@ impl Rig {
         }
     }
 
+    #[allow(dead_code, reason = "each user takes a part of this module")]
     /// Process `input` in blocks as the plugin does, and report. Returns the output.
     pub fn run(&mut self, input: &[[f32; 2]]) -> Vec<[f32; 2]> {
         self.run_with(input, None)

@@ -2,8 +2,131 @@
 
 use array::dsp::mod_dag::{Dest, Origin, Target, Trigger, agitate, peak};
 use array::dsp::spec::{Engine, LatencyRegime, Source, Topology, knob};
-use array::presets::{off, preset, slot, wire};
+use array::presets::{Factory, off, preset, slot, wire};
 use array::state::Preset;
+
+pub const PATCHES: [Factory; 20] = [
+    Factory::new(
+        "PIANO HALO",
+        "Strings that nobody plays, ringing along with a piano.",
+        (-8.0, 3.0),
+        piano_halo,
+    ),
+    Factory::new(
+        "DRUM HARP",
+        "Strings tuned by notes and struck by drums.",
+        (-13.1, 4.3),
+        drum_harp,
+    ),
+    Factory::new(
+        "ROBOT CHOIR",
+        "A voice opens the partials of a chord.",
+        (1.5, 5.7),
+        robot_choir,
+    ),
+    Factory::new(
+        "DRUM GATE",
+        "Bands of a pad, each opened by what the drums on the sidechain do there.",
+        (0.4, 5.1),
+        drum_gate,
+    ),
+    Factory::new(
+        "VOICE TO GUITAR",
+        "The partials of a voice turn into those of a guitar.",
+        (-8.6, 5.1),
+        voice_to_guitar,
+    ),
+    Factory::new(
+        "FROZEN BELLS",
+        "Heads that catch a moment of a bell and hold on to it, each for a while of its own.",
+        (2.1, 5.7),
+        frozen_bells,
+    ),
+    Factory::new(
+        "SHIMMER",
+        "A loop that climbs an octave each time round, behind a piano.",
+        (2.3, 3.0),
+        shimmer,
+    ),
+    Factory::new(
+        "TAPE STOP",
+        "Drums on a tape that somebody holds with a finger.",
+        (-4.7, 5.1),
+        tape_stop,
+    ),
+    Factory::new(
+        "DUB STABS",
+        "Echoes that feed on themselves, through a filter that opens by hand.",
+        (1.7, 6.5),
+        dub_stabs,
+    ),
+    Factory::new(
+        "FLUTE ORBIT",
+        "A flute, its fifth and its lower octave, wandering around the listener.",
+        (0.1, 5.2),
+        flute_orbit,
+    ),
+    Factory::new(
+        "FOLD BASS",
+        "A folder that each note of the bass opens anew.",
+        (-11.3, 4.3),
+        fold_bass,
+    ),
+    Factory::new(
+        "BAND FAN",
+        "Sixteen narrow bands that spread out of one place.",
+        (-18.1, 6.3),
+        band_fan,
+    ),
+    Factory::new(
+        "INSIDE OUT",
+        "A voice whose spectrum stands on its head, more and more.",
+        (-2.9, 5.1),
+        inside_out,
+    ),
+    Factory::new(
+        "BROKEN DRUMS",
+        "Drums cut into pieces that land in other places.",
+        (1.0, 6.1),
+        broken_drums,
+    ),
+    Factory::new(
+        "BACKWARDS",
+        "A guitar whose strokes swell backwards, beside itself.",
+        (0.4, 5.0),
+        backwards,
+    ),
+    Factory::new(
+        "METAL BARS",
+        "Sticks on bars of metal: stiff strings, tuned to no piano.",
+        (-5.6, 3.9),
+        metal_bars,
+    ),
+    Factory::new(
+        "LOW SHADOW",
+        "Low strings that follow the pitch of a flute, an octave and two below.",
+        (-4.7, 5.1),
+        low_shadow,
+    ),
+    Factory::new(
+        "WIND HARP",
+        "Wind through strings. Four scenes, one chord each, and a slow way from one to the next.",
+        (-10.5, 2.5),
+        wind_harp,
+    ),
+    Factory::new(
+        "SIXTEEN HEADS",
+        "Sixteen heads on one tape, drawn together by hand until they are one.",
+        (4.1, 6.5),
+        sixteen_heads,
+    ),
+    Factory::new(
+        "TWO STREAMS",
+        "Drums and bass in one slot, a pad from the sidechain in the other, stepping back for them.",
+        (3.9, 5.9),
+        two_streams,
+    ),
+];
 
 /// `what` of slot `slot` follows a formula.
 fn formula(p: &mut Preset, slot: usize, what: Target, text: &str) {
@@ -15,8 +138,7 @@ const fn at(knob: usize) -> Target {
     Target::Knob(knob as u8)
 }
 
-/// Strings that nobody plays, ringing along with a piano.
-pub fn piano_halo() -> Preset {
+fn piano_halo() -> Preset {
     let strings =
         [110.0, 164.81, 220.0, 261.63, 329.63, 392.0, 493.88, 587.33].map(|hz| [hz, 7.0, 0.9]);
     let mut p = preset(
@@ -35,8 +157,7 @@ pub fn piano_halo() -> Preset {
     p
 }
 
-/// Strings tuned by notes and struck by drums.
-pub fn drum_harp() -> Preset {
+fn drum_harp() -> Preset {
     // Around middle C; the note moves them all.
     let strings = [130.81, 196.0, 261.63, 311.13, 392.0, 523.25, 784.0].map(|hz| [hz, 0.9, 1.2]);
     let mut p = preset(
@@ -57,8 +178,7 @@ pub fn drum_harp() -> Preset {
     p
 }
 
-/// A voice opens the partials of a chord.
-pub fn robot_choir() -> Preset {
+fn robot_choir() -> Preset {
     let chord = [
         110.0, 164.81, 220.0, 261.63, 329.63, 440.0, 523.25, 659.26, 880.0, 1318.5, 1760.0, 2637.0,
     ]
@@ -85,8 +205,7 @@ pub fn robot_choir() -> Preset {
     p
 }
 
-/// Bands of a pad, each opened by what the drums on the sidechain do there.
-pub fn drum_gate() -> Preset {
+fn drum_gate() -> Preset {
     // The higher, the less there is of the pad and the louder its band.
     let bands = [90.0, 220.0, 480.0, 1000.0, 2100.0, 4200.0]
         .map(|hz: f32| [hz, 12.0, 1.2 * (hz / 90.0).powf(0.45)]);
@@ -116,8 +235,7 @@ pub fn drum_gate() -> Preset {
     p
 }
 
-/// The partials of a voice turn into those of a guitar.
-pub fn voice_to_guitar() -> Preset {
+fn voice_to_guitar() -> Preset {
     let mut p = preset(
         "VOICE TO GUITAR",
         Topology::Serial,
@@ -143,8 +261,7 @@ pub fn voice_to_guitar() -> Preset {
     p
 }
 
-/// Heads that catch a moment of a bell and hold on to it, each for a while of its own.
-pub fn frozen_bells() -> Preset {
+fn frozen_bells() -> Preset {
     let heads = [
         [0.4, 0.0, 1.2],
         [0.7, -12.0, 1.0],
@@ -170,8 +287,7 @@ pub fn frozen_bells() -> Preset {
     p
 }
 
-/// A loop that climbs an octave each time round, behind a piano.
-pub fn shimmer() -> Preset {
+fn shimmer() -> Preset {
     let mut p = preset(
         "SHIMMER",
         Topology::FeedbackLoop,
@@ -195,8 +311,7 @@ pub fn shimmer() -> Preset {
     p
 }
 
-/// Drums on a tape that somebody holds with a finger.
-pub fn tape_stop() -> Preset {
+fn tape_stop() -> Preset {
     let mut p = preset(
         "TAPE STOP",
         Topology::Serial,
@@ -217,8 +332,7 @@ pub fn tape_stop() -> Preset {
     p
 }
 
-/// Echoes that feed on themselves, through a filter that opens by hand.
-pub fn dub_stabs() -> Preset {
+fn dub_stabs() -> Preset {
     let mut p = preset(
         "DUB STABS",
         Topology::Serial,
@@ -245,8 +359,7 @@ pub fn dub_stabs() -> Preset {
     p
 }
 
-/// A flute, its fifth and its lower octave, wandering around the listener.
-pub fn flute_orbit() -> Preset {
+fn flute_orbit() -> Preset {
     let mut p = preset(
         "FLUTE ORBIT",
         Topology::Serial,
@@ -272,8 +385,7 @@ pub fn flute_orbit() -> Preset {
     p
 }
 
-/// A folder that each note of the bass opens anew.
-pub fn fold_bass() -> Preset {
+fn fold_bass() -> Preset {
     let mut p = preset(
         "FOLD BASS",
         Topology::Serial,
@@ -305,8 +417,7 @@ pub fn fold_bass() -> Preset {
     p
 }
 
-/// Sixteen narrow bands that spread out of one place.
-pub fn band_fan() -> Preset {
+fn band_fan() -> Preset {
     let bands: Vec<[f32; 3]> = (0..16)
         .map(|i| [90.0 * 1.42_f32.powi(i), 2.5, 2.4])
         .collect();
@@ -331,8 +442,7 @@ pub fn band_fan() -> Preset {
     p
 }
 
-/// A voice whose spectrum stands on its head, more and more.
-pub fn inside_out() -> Preset {
+fn inside_out() -> Preset {
     let mut p = preset(
         "INSIDE OUT",
         Topology::Serial,
@@ -357,8 +467,7 @@ pub fn inside_out() -> Preset {
     p
 }
 
-/// Drums cut into pieces that land in other places.
-pub fn broken_drums() -> Preset {
+fn broken_drums() -> Preset {
     let mut p = preset(
         "BROKEN DRUMS",
         Topology::Serial,
@@ -390,8 +499,7 @@ pub fn broken_drums() -> Preset {
     p
 }
 
-/// A guitar whose strokes swell backwards, beside itself.
-pub fn backwards() -> Preset {
+fn backwards() -> Preset {
     let mut p = preset(
         "BACKWARDS",
         Topology::Serial,
@@ -414,8 +522,7 @@ pub fn backwards() -> Preset {
     p
 }
 
-/// Sticks on bars of metal: stiff strings, tuned to no piano.
-pub fn metal_bars() -> Preset {
+fn metal_bars() -> Preset {
     let bars = [
         146.0, 159.0, 178.0, 219.0, 232.0, 292.0, 318.0, 356.0, 438.0, 584.0,
     ]
@@ -447,8 +554,7 @@ pub fn metal_bars() -> Preset {
     p
 }
 
-/// Low strings that follow the pitch of a flute, an octave and two below.
-pub fn low_shadow() -> Preset {
+fn low_shadow() -> Preset {
     let mut p = preset(
         "LOW SHADOW",
         Topology::ParallelMerge,
@@ -470,8 +576,7 @@ pub fn low_shadow() -> Preset {
     p
 }
 
-/// Wind through strings. Four scenes, one chord each, and a slow way from one to the next.
-pub fn wind_harp() -> Preset {
+fn wind_harp() -> Preset {
     const CHORDS: [[f32; 8]; 4] = [
         [110.0, 164.81, 220.0, 261.63, 329.63, 493.88, 659.26, 880.0],
         [87.31, 174.61, 220.0, 261.63, 349.23, 523.25, 659.26, 880.0],
@@ -505,8 +610,7 @@ pub fn wind_harp() -> Preset {
     p
 }
 
-/// Sixteen heads on one tape, drawn together by hand until they are one.
-pub fn sixteen_heads() -> Preset {
+fn sixteen_heads() -> Preset {
     let heads: Vec<[f32; 3]> = (0..16)
         .map(|i| {
             let i = i as f32;
@@ -539,8 +643,7 @@ pub fn sixteen_heads() -> Preset {
     p
 }
 
-/// Drums and bass in one slot, a pad from the sidechain in the other, stepping back for them.
-pub fn two_streams() -> Preset {
+fn two_streams() -> Preset {
     let mut p = preset(
         "TWO STREAMS",
         Topology::ParallelMerge,

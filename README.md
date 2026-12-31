@@ -23,7 +23,7 @@ It is a CLAP and VST3 plugin for macOS, Windows and Linux, and an Audio Unit on 
 | TAPE | one of 32 playback heads on a varispeed tape | delay, cutoff, gain |
 | SPACE/FOLD | a moving source in a room, through a wavefolder | distance, azimuth, drive |
 
-[docs/demos.md](docs/demos.md) has 27 short examples of what they do, alone and together.
+Array comes with 100 presets in ten banks, and seven more to start from: [docs/presets.md](docs/presets.md) lists them. [docs/demos.md](docs/demos.md) has 27 short examples of what the engines do, alone and together.
 
 ## Install
 
@@ -49,11 +49,13 @@ Your DAW will list two plugins. **Array** is an audio effect with a sidechain. *
 
 Everything that makes the sound is on one page, **SOUND**: the path through the three slots at the top, the slot you clicked with its pad and knobs, and along the bottom everything that can move a control. The line above the tabs says what the thing under the pointer does.
 
+- **Presets:** click the name in the header for the list. It stays open while you try them. MACRO 1 has a job in each of them, and the list says which.
 - **Path:** click a slot to work on it, and its lamp to switch it off. ROUTE rewires the three.
 - **Pad:** click adds a cursor and double-click removes it. Drag moves the selection, and dragging over empty space selects. The wheel turns the third axis. Shift is fine, Alt keeps to one axis, and Ctrl or Cmd pulls the cursors after the pointer on a rubber band. In GRAIN, right-click freezes a cursor.
 - **Modulation:** drag a source onto a knob, an axis or a cursor. With Ctrl or Cmd held it starts at 0 %. Or do it by clicks: ADD SOURCE under the knobs, or CONNECT TO on the MODULATION page. The list under the knobs has everything that moves the control you last touched, with its depth. Pointing at a source rings what it moves.
 - **Typed values:** double-click a knob or an axis. `440 Hz` or `-6 dB` sets a value, and `=` starts a formula.
 - **RANDOM** moves everything that isn't locked, as far as AMOUNT says. Right-click a knob to lock it. R over a knob changes that one alone.
+- The space station behind the pages is a STATION switch on SETUP.
 - **UNDO** and REDO (Ctrl or Cmd with Z, and with Shift) go back through a hundred gestures.
 - **Snapshots:** 1 to 4 in the header are the first four cells of GRID. Click an empty one to store the sound and a full one to go there. The slider under them morphs by hand from one to the next.
 - **GRID** has all sixteen. Shift-click overwrites, Alt-click clears. MIDI notes can recall cells too (NOTES FROM).
@@ -128,6 +130,7 @@ cargo run --example window                            # the real editor in a sma
 | `src/dsp` | The processor. It knows nothing of hosts or windows. `engines` has the six engines, `topology` the routes, `mod_dag` the modulators, `expr_vm` the expressions |
 | `src/params.rs` | The host's parameters: a fixed tree of 128 |
 | `src/state.rs` | What a project and a preset file hold |
+| `src/presets` | The presets, a file for each bank. `cargo run --release --example levels` measures them and finds their gains |
 | `src/shared.rs` | The exchange between editor and audio thread: triple buffers and atomics, no locks on the audio side |
 | `src/xmod` | What other plugins can hear and move, on the XMOD SDK of [zerosize-audio/mod](https://github.com/zerosize-audio/mod). `ports.rs` has one line for each port and `ids.txt` their ids, which projects store and which therefore never change |
 | `src/ui` | The editor, on [zerosize-ui](https://github.com/zerosize-audio/ui) |
