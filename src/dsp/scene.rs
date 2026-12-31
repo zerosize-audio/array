@@ -1,5 +1,7 @@
 //! A scene: everything a GRID cell stores and morphs, as plain copyable data.
 
+use serde::{Deserialize, Serialize};
+
 use super::cursor::{MAX_TAPS, SlotBank, TapLanes};
 use super::spec::{Engine, KNOBS, LatencyRegime, Source, Topology};
 
@@ -7,7 +9,8 @@ pub const SLOTS: usize = 3;
 /// The latency of every spectral stage, and the plugin's in the SPECTRAL regime.
 pub const SPECTRAL_LATENCY: usize = 2048;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SlotScene {
     pub engine: Engine,
     pub on: bool,
@@ -18,6 +21,12 @@ pub struct SlotScene {
     pub mix: f32,
     pub spread: f32,
     pub bank: SlotBank,
+}
+
+impl Default for SlotScene {
+    fn default() -> Self {
+        Self::new(Engine::default())
+    }
 }
 
 impl SlotScene {
@@ -47,7 +56,8 @@ impl SlotScene {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Scene {
     pub topology: Topology,
     pub feedback: f32,
@@ -127,6 +137,23 @@ impl LatencyPlan {
 }
 
 impl Scene {
+    /// Bring values from outside (a file, a host) into range.
+    pub fn sanitize(&mut self) {
+        let unit = |v: &mut f32| {
+            *v = if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        unit(&mut self.feedback);
+        for s in &mut self.slots {
+            s.knobs.iter_mut().for_each(unit);
+            unit(&mut s.mix);
+            unit(&mut s.spread);
+        }
+    }
+
     #[must_use]
     pub fn structure(&self, regime: LatencyRegime) -> Structure {
         let wants = std::array::from_fn(|s| {

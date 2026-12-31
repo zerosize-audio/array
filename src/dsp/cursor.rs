@@ -3,6 +3,8 @@
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 use std::ops::{Index, IndexMut};
 
+use serde::{Deserialize, Serialize};
+
 /// Cursors of every engine but TAPE, and lanes of every polyadic modulator.
 pub const MAX_CURSORS: usize = 16;
 /// Cursors (taps) of the TAPE engine. Tap `i` is modulated by lane `i % MAX_CURSORS`.
@@ -60,7 +62,9 @@ impl<const N: usize> IndexMut<usize> for Lanes<N> {
 
 /// The base state of a slot's cursors: what the user placed on the pad, before modulation.
 /// Values are normalised to 0..=1. Inactive lanes keep running and are masked in the mix.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Stored as the list of active cursors.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Vec<Point>", into = "Vec<Point>")]
 pub struct CursorBank<const N: usize = MAX_CURSORS> {
     pub active_count: usize,
     pub x: Lanes<N>,
@@ -81,6 +85,81 @@ impl<const N: usize> Default for CursorBank<N> {
             z: Lanes::splat(0.6),
             flag: [false; N],
         }
+    }
+}
+
+/// One cursor as a patch stores it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flag: bool,
+}
+
+impl<const N: usize> CursorBank<N> {
+    #[must_use]
+    pub fn point(&self, i: usize) -> Point {
+        Point {
+            x: self.x[i],
+            y: self.y[i],
+            z: self.z[i],
+            flag: self.flag[i],
+        }
+    }
+
+    pub fn place(&mut self, i: usize, p: Point) {
+        let unit = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.5
+            }
+        };
+        (self.x[i], self.y[i], self.z[i], self.flag[i]) = (unit(p.x), unit(p.y), unit(p.z), p.flag);
+    }
+
+    /// Add a cursor after the last one; `false` if `max` are in use.
+    pub fn add(&mut self, p: Point, max: usize) -> bool {
+        let room = self.active_count < max.min(N);
+        if room {
+            self.place(self.active_count, p);
+            self.active_count += 1;
+        }
+        room
+    }
+
+    /// Take cursor `i` out; the ones after it move up.
+    pub fn remove(&mut self, i: usize) {
+        if i >= self.active_count {
+            return;
+        }
+        for j in i + 1..self.active_count {
+            self.place(j - 1, self.point(j));
+        }
+        self.active_count -= 1;
+    }
+}
+
+impl<const N: usize> From<Vec<Point>> for CursorBank<N> {
+    fn from(points: Vec<Point>) -> Self {
+        let mut bank = Self {
+            active_count: 0,
+            ..Self::default()
+        };
+        for p in points {
+            bank.add(p, N);
+        }
+        bank
+    }
+}
+
+impl<const N: usize> From<CursorBank<N>> for Vec<Point> {
+    fn from(bank: CursorBank<N>) -> Self {
+        (0..bank.active_count.min(N))
+            .map(|i| bank.point(i))
+            .collect()
     }
 }
 
@@ -131,6 +210,23 @@ pub fn even(n: usize) -> impl Iterator<Item = f32> {
         } else {
             i as f32 / (n - 1) as f32
         }
+    })
+}
+
+/// Overtones `1..=n` of `root` (all in octaves).
+pub fn harmonic(n: usize, root: f32) -> impl Iterator<Item = f32> {
+    (1..=n).map(move |h| root + (h as f32).log2())
+}
+
+/// The notes of a chord from `root` upward (in octaves), repeated an octave higher when they
+/// run out. `steps` are semitones above the root.
+pub fn chord(n: usize, root: f32, steps: &[f32]) -> impl Iterator<Item = f32> {
+    (0..n).map(move |i| {
+        let (octave, step) = match steps.len() {
+            0 => (i, 0.0),
+            len => (i / len, steps[i % len]),
+        };
+        root + octave as f32 + step / 12.0
     })
 }
 
@@ -201,6 +297,34 @@ mod tests {
         }
         let [a, b] = Givens::new(1.0).apply([1.0, 0.0]);
         assert!(a.abs() < 1e-6 && (b - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cursors_come_and_go() {
+        let at = |x| Point {
+            x,
+            y: 0.5,
+            z: 0.5,
+            flag: false,
+        };
+        let mut b = CursorBank::<16>::from(vec![at(0.1), at(0.2), at(f32::NAN)]);
+        assert_eq!((b.active_count, b.x[2]), (3, 0.5));
+        assert!(b.add(at(7.0), 4) && !b.add(at(0.4), 4));
+        assert_eq!(b.x[3], 1.0);
+        b.remove(0);
+        b.remove(9);
+        assert_eq!((b.active_count, b.x[0], b.x[2]), (3, 0.2, 1.0));
+        assert_eq!(CursorBank::<16>::from(vec![at(0.0); 99]).active_count, 16);
+    }
+
+    #[test]
+    fn distributors() {
+        let h: Vec<f32> = harmonic(4, 1.0).collect();
+        assert_eq!((h[0], h[1], h[3]), (1.0, 2.0, 3.0));
+        let c: Vec<f32> = chord(4, 0.0, &[0.0, 3.0, 7.0]).collect();
+        assert_eq!((c[1], c[3]), (0.25, 1.0));
+        assert_eq!(chord(2, 0.0, &[]).last(), Some(1.0));
+        assert_eq!(even(3).collect::<Vec<_>>(), [0.0, 0.5, 1.0]);
     }
 
     #[test]

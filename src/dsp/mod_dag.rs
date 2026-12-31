@@ -304,6 +304,7 @@ pub struct Connection {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AgitateParams {
     pub knobs: [f32; AGITATE.len()],
     pub running: bool,
@@ -326,15 +327,16 @@ impl Default for AgitateParams {
 pub enum Trigger {
     /// Only the TRIG button (which always works).
     Manual,
-    #[default]
     Midi,
     /// Each lane when the AGITATE's lane crosses zero upward.
     Agitate(u8),
     /// EXTRACT's onsets.
+    #[default]
     Flux,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PeakParams {
     pub knobs: [f32; PEAK.len()],
     pub trigger: Trigger,
@@ -346,7 +348,7 @@ impl Default for PeakParams {
     fn default() -> Self {
         Self {
             knobs: std::array::from_fn(|k| PEAK[k].default),
-            trigger: Trigger::Midi,
+            trigger: Trigger::default(),
             looped: false,
             poly: false,
         }
@@ -389,6 +391,11 @@ impl Default for ModPatch {
 }
 
 impl ModPatch {
+    /// The destinations programs set, in the order they were added.
+    pub fn computed(&self) -> impl Iterator<Item = Dest> + '_ {
+        self.programs.iter().flatten().map(|p| p.0)
+    }
+
     /// Add a connection. `false` if it would close a loop or there is no room.
     pub fn connect(&mut self, c: Connection) -> bool {
         if !c.to.accepts(c.from) || !c.amount.is_finite() {
@@ -1154,6 +1161,7 @@ mod tests {
     #[test]
     fn a_peak_takes_its_time_delays_and_repeats() {
         let mut r = Rig::new();
+        r.patch.peak[0].trigger = Trigger::Midi;
         let k = &mut r.patch.peak[0].knobs;
         k[peak::TIME] = PEAK[peak::TIME].map.norm(0.1);
         k[peak::DELAY] = PEAK[peak::DELAY].map.norm(0.2);
