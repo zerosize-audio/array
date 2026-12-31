@@ -9,20 +9,23 @@ pub mod presets;
 pub mod shared;
 pub mod state;
 pub mod ui;
+pub mod xmod;
 
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use nice_plug::prelude::*;
 
-use dsp::engines::Stereo;
-use dsp::spec::LatencyRegime;
-use dsp::{Event, Processor};
+use dsp::{Event, Live, Processor};
 use params::ArrayParams;
-use shared::{AudioEnds, Shared};
+use shared::Shared;
+use triple_buffer::Input;
+use xmod::{CHUNK, Rack, Wiring};
+use zerosize_xmod::{Clock, Format, LateInput, LateValue, Later, Note};
 
-/// Frames converted at a time between the host's planar buffers and ours.
-const CHUNK: usize = 64;
+/// Events that can wait for their time, and notes that can begin together.
+const EVENTS: usize = 4096;
+const CHORD: usize = 128;
 /// Editor updates per second.
 const TELEMETRY_HZ: f32 = 90.0;
 /// The slide controller of MPE.
@@ -70,13 +73,75 @@ pub type ArrayMidiFx = Array<MidiFx>;
 
 pub struct Array<K> {
     params: Arc<ArrayParams>,
-    ends: AudioEnds,
-    processor: Option<Box<Processor>>,
-    regime: LatencyRegime,
+    telemetry: Input<dsp::Telemetry>,
+    rack: Rack,
+    wiring: Wiring,
+    late: Late,
+    /// What the host was told.
+    latency: u32,
     /// Frames until the next telemetry.
     until_report: usize,
     report_every: usize,
     kind: PhantomData<K>,
+}
+
+/// The host's input on its way to the processor. It waits for those that modulate us, or passes
+/// straight through if nobody does.
+struct Late {
+    /// Frames since the plugin was made.
+    now: u64,
+    live: LateValue<Live>,
+    events: Later<Event>,
+    main: LateInput,
+    side: LateInput,
+    /// The notes that begin with a chunk.
+    notes: Vec<Note>,
+}
+
+impl Late {
+    fn new() -> Self {
+        Self {
+            now: 0,
+            live: LateValue::new(),
+            events: Later::new(EVENTS),
+            main: LateInput::new(),
+            side: LateInput::new(),
+            notes: Vec::with_capacity(CHORD),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.events.clear();
+        self.main.clear();
+        self.side.clear();
+    }
+
+    /// Give `event` to `rack`, and note it if it is a key.
+    fn deliver(&mut self, rack: &mut Rack, event: Event) {
+        let (frame, channel) = (0, 0);
+        let note = match event {
+            Event::NoteOn { note, velocity } if rack.live.cell_of(note).is_none() => {
+                Some(Note::On {
+                    frame,
+                    key: note,
+                    channel,
+                    velocity,
+                })
+            }
+            Event::NoteOff(key) => Some(Note::Off {
+                frame,
+                key,
+                channel,
+            }),
+            _ => None,
+        };
+        if let Some(note) = note.filter(|_| self.notes.len() < CHORD) {
+            self.notes.push(note);
+        }
+        if let Some(processor) = &mut rack.processor {
+            processor.event(event, rack.live.grid_note);
+        }
+    }
 }
 
 impl<K> Default for Array<K> {
@@ -84,9 +149,11 @@ impl<K> Default for Array<K> {
         let (shared, ends) = Shared::new();
         Self {
             params: Arc::new(ArrayParams::new(Arc::new(shared))),
-            ends,
-            processor: None,
-            regime: LatencyRegime::Realtime,
+            telemetry: ends.telemetry,
+            rack: Rack::new(ends.patch),
+            wiring: Wiring::default(),
+            late: Late::new(),
+            latency: 0,
             until_report: 0,
             report_every: 512,
             kind: PhantomData,
@@ -177,21 +244,37 @@ impl<K: Kind> Plugin for Array<K> {
     ) -> bool {
         let sr = config.sample_rate;
         self.params.shared.prepare(sr);
-        self.processor = Some(Box::new(Processor::new(sr, self.params.rings().clone())));
+        self.rack.processor = Some(Box::new(Processor::new(sr, self.params.rings().clone())));
         self.report_every = (sr / TELEMETRY_HZ) as usize;
-        self.regime = self.params.regime.value();
-        context.set_latency_samples(Processor::latency(self.regime) as u32);
+        let format = Format {
+            host_rate: sr.into(),
+            engine_rate: sr.into(),
+            host_buffer: config.max_buffer_size.max(1) as usize,
+            engine_buffer: CHUNK,
+        };
+        let seat = &self.params.xmod;
+        let offline = config.process_mode == ProcessMode::Offline;
+        seat.prepare(xmod::studio, format, offline);
+        seat.follow(&mut self.wiring);
+        if let Some(engine) = &mut self.wiring.engine {
+            engine.prepare(format);
+            engine.set_offline(offline);
+        }
+        self.latency =
+            Processor::latency(self.params.regime.value()) as u32 + self.wiring.wait.frames();
+        context.set_latency_samples(self.latency);
         true
     }
 
     fn reset(&mut self) {
-        if let Some(p) = &mut self.processor {
+        if let Some(p) = &mut self.rack.processor {
             p.reset();
         }
+        self.late.clear();
     }
 
     fn deactivate(&mut self) {
-        self.processor = None;
+        self.rack.processor = None;
     }
 
     fn process(
@@ -200,12 +283,19 @@ impl<K: Kind> Plugin for Array<K> {
         aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        let Some(processor) = &mut self.processor else {
+        let Self {
+            params,
+            rack,
+            wiring,
+            late,
+            ..
+        } = self;
+        let Some(processor) = &mut rack.processor else {
             return ProcessStatus::Error("not activated");
         };
         // The recall first: the editor writes a recalled cell to the parameters after it, so a
         // block that sees those has seen the recall.
-        let shared = &self.params.shared;
+        let shared = &params.shared;
         if let Some(cell) = shared.take_recall() {
             processor.event(Event::Recall(cell), None);
         }
@@ -214,11 +304,15 @@ impl<K: Kind> Plugin for Array<K> {
                 processor.event(Event::Fire(m), None);
             }
         }
-        let package = self.ends.patch.read();
-        let live = self.params.live(package);
-        if live.regime != self.regime {
-            self.regime = live.regime;
-            context.set_latency_samples(Processor::latency(live.regime) as u32);
+        params.xmod.follow(wiring);
+        // One value for the whole buffer.
+        let wait = wiring.wait.frames();
+        let live = params.live(rack.patch.read());
+        rack.live = late.live.next(late.now, live, wait);
+        let latency = Processor::latency(rack.live.regime) as u32 + wait;
+        if latency != self.latency {
+            self.latency = latency;
+            context.set_latency_samples(latency);
         }
 
         let frames = buffer.samples();
@@ -227,58 +321,83 @@ impl<K: Kind> Plugin for Array<K> {
             return ProcessStatus::Error("needs stereo");
         };
         let mut side = aux.inputs.first_mut().map(Buffer::as_slice);
-        let mut next = context.next_event();
+        while let Some(e) = context.next_event() {
+            if let Some(event) = event(&e) {
+                let due = late.now + u64::from(e.timing()) + u64::from(wait);
+                if let Err(event) = late.events.push(due, event) {
+                    // Too many to hold back. Early is better than a key that hangs.
+                    late.deliver(rack, event);
+                }
+            }
+        }
+        let clock = clock(context.transport(), wait);
+        let end_of_buffer = late.now + frames as u64;
+        let mut next = late.events.pop_before(end_of_buffer);
         let mut at = 0;
         while at < frames {
             let mut end = (at + CHUNK).min(frames);
-            while let Some(e) = &next {
-                let when = e.timing() as usize;
+            while let Some((due, e)) = next {
+                let when = due.saturating_sub(late.now) as usize;
                 if when > at {
                     end = end.min(when);
                     break;
                 }
-                if let Some(e) = event(e) {
-                    processor.event(e, live.grid_note);
-                }
-                next = context.next_event();
+                late.deliver(rack, e);
+                next = late.events.pop_before(end_of_buffer);
             }
-            let n = end - at;
-            let mut input: [Stereo; CHUNK] = [[0.0; 2]; CHUNK];
-            let mut sidechain = input;
-            let mut out = input;
-            for (i, x) in input[..n].iter_mut().enumerate() {
-                *x = [left[at + i], right[at + i]];
+            for (i, x) in (at..end).zip(&mut rack.main) {
+                *x = late.main.next([left[i], right[i]], wait);
             }
-            let has_side = if let Some([l, r]) = side.as_deref_mut() {
-                for (i, x) in sidechain[..n].iter_mut().enumerate() {
-                    *x = [l[at + i], r[at + i]];
+            rack.side = side.as_deref_mut().and_then(|side| {
+                let [l, r] = side else { return None };
+                let mut chunk = [[0.0; 2]; CHUNK];
+                for (i, x) in (at..end).zip(&mut chunk) {
+                    *x = late.side.next([l[i], r[i]], wait);
                 }
-                true
+                Some(chunk)
+            });
+            let out = [&mut left[at..end], &mut right[at..end]];
+            if let Some(engine) = &mut wiring.engine {
+                let passed = if clock.playing { at as f64 } else { 0.0 };
+                let clock = Clock {
+                    song: clock.song + passed,
+                    ..clock
+                };
+                let macros = rack
+                    .live
+                    .play
+                    .controls
+                    .map(|k| k[dsp::mod_dag::control::VALUE]);
+                engine.render(rack, clock, &late.notes, macros, out);
             } else {
-                false
-            };
-            processor.process(
-                &live,
-                &package.audio,
-                &input[..n],
-                has_side.then_some(&sidechain[..n]),
-                &mut out[..n],
-            );
-            for (i, [l, r]) in out[..n].iter().enumerate() {
-                (left[at + i], right[at + i]) = (*l, *r);
+                rack.play(out, &mut ());
             }
+            late.notes.clear();
             at = end;
         }
+        late.now = end_of_buffer;
 
         if self.until_report <= frames {
-            processor.report(self.ends.telemetry.input_buffer_mut());
-            self.ends.telemetry.publish();
+            if let Some(processor) = &rack.processor {
+                processor.report(self.telemetry.input_buffer_mut());
+            }
+            self.telemetry.publish();
             self.until_report = self.report_every;
         } else {
             self.until_report -= frames;
         }
         // A held RESON, a frozen grain or an AGITATE sounds without input.
         ProcessStatus::KeepAlive
+    }
+}
+
+/// Where the song is for input that comes `wait` frames late.
+fn clock(transport: &Transport, wait: u32) -> Clock {
+    let song = transport.pos_samples().filter(|_| transport.playing);
+    Clock {
+        song: song.map_or(0.0, |s| s as f64 - f64::from(wait)),
+        playing: song.is_some(),
+        tempo: transport.tempo.unwrap_or(120.0),
     }
 }
 

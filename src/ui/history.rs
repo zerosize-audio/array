@@ -110,7 +110,12 @@ pub fn keys(ui: &Ui, cx: &Cx, st: &mut State) {
         let forward = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
         (i.consume_key(Modifiers::COMMAND, Key::Z), forward)
     });
-    if back || forward {
+    if st.tab == super::XMOD {
+        // That page has steps of its own, and only the way back.
+        if back {
+            cx.params.xmod.undo();
+        }
+    } else if back || forward {
         step(cx, st, forward);
     }
 }

@@ -11,6 +11,7 @@ use crate::dsp::spec::{Engine, KNOBS, LatencyRegime, Map, Source, Spec, Topology
 use crate::dsp::{Live, Rings};
 use crate::shared::{Package, Shared};
 use crate::state::{Capture, Patch, Preset};
+use crate::xmod::Seat;
 
 pub const SLOT_NAMES: [&str; SLOTS] = ["A", "B", "C"];
 
@@ -163,6 +164,9 @@ const GRID_OCTAVES: i32 = 9;
 pub struct ArrayParams {
     #[persist = "patch"]
     pub shared: Arc<Shared>,
+    /// The place among the other plugins, with the routes to this one. No preset holds it.
+    #[persist = "xmod"]
+    pub xmod: Seat,
 
     #[id = "mix"]
     pub mix: FloatParam,
@@ -227,6 +231,7 @@ impl ArrayParams {
                 value: of(format!("AUTO_{:02}", k + 1), &UNIT),
             }),
             shared,
+            xmod: Seat::default(),
         }
     }
 
@@ -250,6 +255,12 @@ impl ArrayParams {
                 }
             }),
         }
+    }
+
+    /// The latency in frames, with what XMOD adds. For the editor.
+    #[must_use]
+    pub fn latency(&self) -> usize {
+        crate::dsp::Processor::latency(self.regime.value()) + self.xmod.wait() as usize
     }
 
     /// Everything the processor needs for a block. Allocation-free.

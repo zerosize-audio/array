@@ -6,7 +6,6 @@ use zerosize_ui::{Button, Stepper, Type, metrics};
 use super::State;
 use super::control::{Cx, choice, clipped, label, prose, row, rule};
 use super::files;
-use crate::dsp::Processor;
 
 const ROW: f32 = 84.0;
 
@@ -36,7 +35,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     row(ui, line(left, 0), 0.0, |ui| {
         choice(ui, &cx.set, &p.regime, "LATENCY")
     });
-    let samples = Processor::latency(p.regime.value());
+    let samples = p.latency();
     let ms = samples as f32 / shared.sample_rate() * 1000.0;
     about(
         ui,

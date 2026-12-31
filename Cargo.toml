@@ -25,6 +25,10 @@ egui = { version = "0.37", default-features = false }
 # The Zerosize Audio UI kit. Cargo.lock has the commit; `cargo update -p zerosize-ui` moves it.
 zerosize-ui = { git = "https://github.com/zerosize-audio/ui", branch = "main" }
 zerosize-dialog = { git = "https://github.com/zerosize-audio/ui", branch = "main" }
+# XMOD: modulation between all Zerosize plugins on the computer. Needs libclang to build.
+zerosize-xmod = { git = "https://github.com/zerosize-audio/mod.git", branch = "main" }
+zerosize-xmod-link = { git = "https://github.com/zerosize-audio/mod.git", branch = "main" }
+zerosize-xmod-ui = { git = "https://github.com/zerosize-audio/mod.git", branch = "main" }
 # zerosize-dialog leaves the choice of a Linux backend to the plugin.
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
 base64 = "0.22"

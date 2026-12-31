@@ -437,3 +437,46 @@ fn a_source_connects_by_clicks_alone() {
     assert_eq!(c.len(), 1, "{c:?}");
     assert_eq!((c[0].from, c[0].to), (Origin::Agitate(1), KNOB(1)));
 }
+
+/// The tab of the routes between plugins, and its first cell with another plugin.
+const XMOD_TAB: Pos2 = pos2(553.0, 925.0);
+const SOUND_TAB: Pos2 = pos2(70.0, 925.0);
+
+#[test]
+fn the_xmod_page_leaves_the_sound_alone() {
+    let mut desk = Desk::new();
+    // Drawn before the host has started anything, too.
+    desk.click(XMOD_TAB);
+    desk.frame(vec![]);
+    desk.click(SOUND_TAB);
+    desk.double_click(Desk::knob(8));
+    desk.enter("30 %");
+    let sound = desk.rig.params.sound();
+
+    let studio = zerosize_xmod::Studio::loopback();
+    let other = Rig::new();
+    desk.rig.join(&studio);
+    other.join(&studio);
+    let [here, there] = [&desk.rig, &other].map(|r| r.params.xmod.panel().expect("a place"));
+    let port = |panel: &zerosize_xmod::Panel, port: &str| zerosize_xmod::Address {
+        instance: panel.id(),
+        port: port.to_owned(),
+    };
+    here.tick();
+    there.tick();
+    here.connect(port(&there, "agitate_1.out"), port(&here, "mix"), 0.5)
+        .expect("a route");
+    assert_eq!(here.routes().len(), 1);
+
+    // Undo takes back the route here, and the knob on the other pages.
+    desk.click(XMOD_TAB);
+    desk.modifiers = Modifiers::COMMAND;
+    desk.key(Key::Z);
+    assert_eq!(here.routes().len(), 0);
+    assert_eq!(desk.rig.params.sound(), sound);
+    desk.modifiers = Modifiers::NONE;
+    desk.click(SOUND_TAB);
+    desk.modifiers = Modifiers::COMMAND;
+    desk.key(Key::Z);
+    assert_ne!(desk.rig.params.sound(), sound);
+}

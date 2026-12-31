@@ -7,9 +7,9 @@ use zerosize_ui::{Type, metrics, translucent};
 use super::State;
 use super::control::{Cx, TINY, label};
 use super::pad_2d::under;
+use crate::dsp::Rings;
 use crate::dsp::ring::SharedRing;
 use crate::dsp::stft::{Fft, hann};
-use crate::dsp::{Processor, Rings};
 use crate::params::SLOT_NAMES;
 
 const SIZE: usize = 4096;
@@ -203,7 +203,7 @@ fn levels(ui: &Ui, cx: &Cx, at: Rect) {
         let level = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
         cell(name, &text, Some(level), db > 0.0);
     }
-    let samples = Processor::latency(cx.params.regime.value());
+    let samples = cx.params.latency();
     cell("LATENCY", &format!("{samples} smp"), None, false);
     for (name, view) in SLOT_NAMES.into_iter().zip(&cx.now.slots) {
         let path = match (view.on, view.spectral) {

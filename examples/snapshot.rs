@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use array::presets::FACTORY;
 use array::ui::{DESIGN, SKIN, TABS, View};
 use headless::{Rig, SR};
+use zerosize_xmod::{Address, Panel, Studio};
 
 /// Samples between two frames.
 const FRAME: usize = 800;
@@ -29,6 +30,37 @@ fn music(seconds: f32) -> Vec<[f32; 2]> {
         .collect()
 }
 
+/// The page that needs company.
+const XMOD: usize = 2;
+
+fn connect(rig: &Rig, others: &[Rig]) {
+    let panels = [&others[0], rig, &others[1]].map(|r| r.params.xmod.panel().expect("a place"));
+    let meet = || {
+        for _ in 0..3 {
+            panels.iter().for_each(Panel::tick);
+        }
+    };
+    meet();
+    let routes = [
+        (0, "agitate_1.out", 1, "x_1", 0.4),
+        (0, "slot_1.out", 1, "input.side", 0.8),
+        (0, "input.amp", 1, "feedback", -0.5),
+        (1, "peak_2.out", 0, "knob_1_1", 0.3),
+        (1, "input.flux", 0, "agitate_1.freq", 0.6),
+        (0, "macro_1.out", 2, "morph", 2.0),
+    ];
+    for (from, source, to, dest, depth) in routes {
+        let port = |i: usize, port: &str| Address {
+            instance: panels[i].id(),
+            port: port.to_owned(),
+        };
+        panels[1]
+            .connect(port(from, source), port(to, dest), depth)
+            .expect("a route");
+    }
+    meet();
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let dir = PathBuf::from(args.next().unwrap_or_else(|| "target/snapshots".to_owned()));
@@ -38,12 +70,13 @@ fn main() {
     // One preset, page and slot per picture; together they show every engine and page.
     let shots = [
         ("glass", 1, 0, 0),
-        ("tape", 2, 2, 0),
-        ("grain", 3, 3, 0),
+        ("tape", 2, 3, 0),
+        ("grain", 3, 4, 0),
         ("canon", 3, 1, 0),
         ("chisel", 4, 0, 0),
-        ("space", 5, 4, 2),
+        ("space", 5, 5, 2),
         ("loris", 6, 0, 1),
+        ("space", 5, 2, 0),
     ];
     for (name, preset, tab, slot) in shots {
         let mut rig = Rig::new();
@@ -54,6 +87,16 @@ fn main() {
             rig.params.shared.edit(|p| p.grid[cell - 1] = Some(scene));
         }
         rig.run(&music);
+        // Two more for the XMOD page, and routes in both directions.
+        let studio = Studio::loopback();
+        let others = vec![Rig::new(), Rig::new()];
+        rig.join(&studio);
+        for other in &others {
+            other.join(&studio);
+        }
+        if tab == XMOD {
+            connect(&rig, &others);
+        }
         let mut view = View::new(rig.params.clone());
         view.open(tab, slot);
         let size = egui::vec2(DESIGN.0 as f32, DESIGN.1 as f32);

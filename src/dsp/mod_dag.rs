@@ -12,6 +12,7 @@ use super::engines::Frame;
 use super::expr_vm::{AUTOS, Memory, Place, Program, Var, Vars};
 use super::extract::Features;
 use super::filter::one_pole;
+use super::patchbay::{Offsets, plus};
 use super::scene::{SLOTS, SlotScene};
 use super::spec::{Engine, KNOBS, Map, Spec};
 
@@ -442,7 +443,7 @@ impl ModPatch {
 }
 
 /// What the player and the host are doing now.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Performance {
     /// VALUE, SMOOTH, DELAY and LOOP of M1 to M4, normalised.
     pub controls: [[f32; CONTROL.len()]; MODS],
@@ -652,6 +653,10 @@ pub struct Brain {
     /// Results of the programs, for lanes 0 to 15 and 16 to 31.
     results: [[SimdLanes; 2]; MAX_PROGRAMS],
     autos: [f32; AUTOS],
+    /// What others add, from now on.
+    pub moved: Offsets,
+    /// Whether they add anything at all.
+    pub is_moved: bool,
 }
 
 impl Brain {
@@ -674,6 +679,8 @@ impl Brain {
             memory: vec![Memory::default(); MAX_PROGRAMS].into_boxed_slice(),
             results: [[SimdLanes::ZERO; 2]; MAX_PROGRAMS],
             autos: [0.0; AUTOS],
+            moved: Offsets::default(),
+            is_moved: false,
         };
         brain.reset();
         brain
@@ -729,8 +736,9 @@ impl Brain {
     }
 
     /// A modulator parameter with automation, expression and modulation applied.
-    fn param(&self, patch: &ModPatch, to: Dest, base: f32) -> f32 {
-        (self.held(patch, to).unwrap_or(base) + self.moved(patch, to)).clamp(0.0, 1.0)
+    fn param(&self, patch: &ModPatch, to: Dest, base: f32, others: f32) -> f32 {
+        let own = self.held(patch, to).unwrap_or(base) + self.moved(patch, to);
+        plus(own, others).clamp(0.0, 1.0)
     }
 
     /// A switch: a positive sum of modulation flips it.
@@ -791,7 +799,7 @@ impl Brain {
                     index,
                     param: p as u8,
                 };
-                self.param(patch, to, play.controls[m][p])
+                self.param(patch, to, play.controls[m][p], self.moved.controls[m][p])
             });
             let lanes = self.followers[m].tick(&k, patch.control_poly[m], rate);
             self.vars.set(Var::control(m), lanes);
@@ -833,8 +841,9 @@ impl Brain {
             index: m as u8,
             param: param as u8,
         };
-        let k: [f32; AGITATE.len()] =
-            std::array::from_fn(|i| self.param(patch, dest(i), p.knobs[i]));
+        let k: [f32; AGITATE.len()] = std::array::from_fn(|i| {
+            self.param(patch, dest(i), p.knobs[i], self.moved.agitate[m][i])
+        });
         let running = self.switch(patch, dest(agitate::RUNNING), p.running);
         let turns = if running {
             AGITATE[agitate::FREQ].map.value(k[agitate::FREQ]) * dt
@@ -862,7 +871,7 @@ impl Brain {
                 index: m as u8,
                 param: i as u8,
             };
-            self.param(patch, to, p.knobs[i])
+            self.param(patch, to, p.knobs[i], self.moved.peak[m][i])
         });
         let all = play.fired[m]
             || match p.trigger {
@@ -929,10 +938,23 @@ impl Brain {
                 Target::On => flip_on += v(0),
             }
         }
-        for lanes in [&mut f.x, &mut f.y, &mut f.z] {
+        let others = &self.moved.slots[s];
+        for (lanes, v) in [&mut f.x, &mut f.y, &mut f.z].into_iter().zip(others.axes) {
+            if v != 0.0 {
+                add(lanes, None, |_| v);
+            }
             lanes.clamp_unit();
         }
-        for lanes in f.knobs.iter_mut().chain([&mut f.mix, &mut f.spread]) {
+        let rest = others.knobs.into_iter().chain([others.mix, others.spread]);
+        for (lanes, v) in f
+            .knobs
+            .iter_mut()
+            .chain([&mut f.mix, &mut f.spread])
+            .zip(rest)
+        {
+            if v != 0.0 {
+                add(lanes, None, |_| v);
+            }
             lanes.clamp_unit();
         }
         for i in 0..MAX_TAPS {

@@ -4,7 +4,6 @@ use std::ffi::{CStr, c_char, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use array as _;
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::events::{
@@ -12,6 +11,7 @@ use clap_sys::events::{
     clap_input_events, clap_output_events,
 };
 use clap_sys::ext::gui::{CLAP_EXT_GUI, clap_host_gui};
+use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_host_latency, clap_plugin_latency};
 use clap_sys::ext::state::{CLAP_EXT_STATE, clap_plugin_state};
 use clap_sys::factory::plugin_factory::{CLAP_PLUGIN_FACTORY_ID, clap_plugin_factory};
 use clap_sys::host::clap_host;
@@ -31,8 +31,11 @@ pub static RESIZE: AtomicU64 = AtomicU64::new(0);
 
 unsafe extern "C" fn extension(_: *const clap_host, id: *const c_char) -> *const c_void {
     // SAFETY: the plugin passes a C string.
-    if unsafe { CStr::from_ptr(id) } == CLAP_EXT_GUI {
+    let id = unsafe { CStr::from_ptr(id) };
+    if id == CLAP_EXT_GUI {
         (&raw const HOST_GUI).cast()
+    } else if id == CLAP_EXT_LATENCY {
+        (&raw const HOST_LATENCY).cast()
     } else {
         null()
     }
@@ -61,6 +64,10 @@ static HOST_GUI: clap_host_gui = clap_host_gui {
     request_show: Some(refuse),
     request_hide: Some(refuse),
     closed: Some(closed),
+};
+
+static HOST_LATENCY: clap_host_latency = clap_host_latency {
+    changed: Some(nothing),
 };
 
 static HOST: clap_host = clap_host {
@@ -97,6 +104,12 @@ pub fn ids() -> Vec<&'static CStr> {
             .map(|i| CStr::from_ptr((*f.get_plugin_descriptor.expect("descriptor")(f, i)).id))
             .collect()
     }
+}
+
+/// Keep the tests out of the studio of the computer they run on: every instance is alone.
+#[allow(dead_code, reason = "each user takes a part of this module")]
+pub fn alone() {
+    array::xmod::use_studio(zerosize_xmod::Studio::loopback);
 }
 
 pub struct Instance(pub *const clap_plugin);
@@ -205,6 +218,13 @@ impl Instance {
         let status = unsafe { (*self.0).process.expect("process")(self.0, &raw const process) };
         assert_ne!(status, CLAP_PROCESS_ERROR);
         *main = out;
+    }
+
+    /// The latency that the plugin reports, in frames.
+    pub fn latency(&self) -> u32 {
+        let latency: &clap_plugin_latency = self.extension(CLAP_EXT_LATENCY).expect("latency");
+        // SAFETY: the extension belongs to the living plugin.
+        unsafe { latency.get.expect("get")(self.0) }
     }
 
     pub fn save(&self) -> Vec<u8> {

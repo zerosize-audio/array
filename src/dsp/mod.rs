@@ -10,6 +10,7 @@ pub mod expr_vm;
 pub mod extract;
 pub mod filter;
 pub mod mod_dag;
+pub mod patchbay;
 pub mod ring;
 pub mod scene;
 pub mod spec;
@@ -23,6 +24,7 @@ use engines::{Context, Frame, Stereo};
 use extract::{Extract, Features};
 use filter::{Glide, sin_turns};
 use mod_dag::{Brain, MODS, ModPatch, Origin, Performance};
+use patchbay::{Heard, Input, Patchbay, plus};
 use ring::{SharedRing, StereoDelay};
 use scene::{SLOTS, SPECTRAL_LATENCY, Scene, blend, smoothstep};
 use spec::{LatencyRegime, Source};
@@ -34,6 +36,10 @@ pub const CELLS: usize = 16;
 const QUICK_FADE: f32 = 0.03;
 /// A crossfade another change is waiting for ends this fast.
 const HURRY: f32 = 0.01;
+/// The loudest that others can turn the output: 12 dB.
+const LOUDEST: f32 = 4.0;
+/// GRID's times, however others stretch them.
+const TIMES: std::ops::RangeInclusive<f32> = 0.001..=120.0;
 
 /// What the audio thread needs of a patch besides the host's parameters.
 #[derive(Clone, Copy, Debug, Default)]
@@ -43,7 +49,7 @@ pub struct AudioPatch {
 }
 
 /// The host's parameters at the start of a block.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Live {
     pub scene: Scene,
     pub play: Performance,
@@ -72,6 +78,19 @@ impl Default for Live {
             grid_note: None,
         }
     }
+}
+
+impl Live {
+    /// The GRID cell that `note` recalls instead of playing.
+    #[must_use]
+    pub fn cell_of(&self, note: u8) -> Option<usize> {
+        cell_of(self.grid_note, note)
+    }
+}
+
+fn cell_of(first: Option<u8>, note: u8) -> Option<usize> {
+    let cell = usize::from(note.checked_sub(first?)?);
+    (cell < CELLS).then_some(cell)
 }
 
 /// Something that happens between two samples.
@@ -208,6 +227,21 @@ pub struct Processor {
     recalls: u32,
 }
 
+fn mix_in(to: &mut [Stereo; SUB_BLOCK], more: &[f32]) {
+    for (to, v) in to.iter_mut().zip(more) {
+        *to = to.map(|x| x + v);
+    }
+}
+
+/// `seconds`, longer by `octaves`.
+fn stretch(seconds: f32, octaves: f32) -> f32 {
+    if octaves == 0.0 {
+        seconds.max(*TIMES.start())
+    } else {
+        (seconds * octaves.exp2()).clamp(*TIMES.start(), *TIMES.end())
+    }
+}
+
 fn full_weights(scene: &Scene) -> [TapLanes; SLOTS] {
     std::array::from_fn(|s| TapLanes::from_fn(|i| f32::from(i < scene.slots[s].count())))
 }
@@ -284,9 +318,8 @@ impl Processor {
     pub fn event(&mut self, event: Event, grid_note: Option<u8>) {
         match event {
             Event::NoteOn { note, velocity } => {
-                let cell = grid_note.and_then(|base| note.checked_sub(base));
-                if let Some(cell) = cell.filter(|c| usize::from(*c) < CELLS) {
-                    self.recall = Some(cell.into());
+                if let Some(cell) = cell_of(grid_note, note) {
+                    self.recall = Some(cell);
                 } else {
                     (self.note, self.velocity) = (note.into(), velocity);
                     self.tuning = 0.0;
@@ -323,9 +356,25 @@ impl Processor {
         side: Option<&[Stereo]>,
         out: &mut [Stereo],
     ) {
+        self.process_with(live, patch, main, side, out, &mut ());
+    }
+
+    /// The same, with others plugged in.
+    pub fn process_with(
+        &mut self,
+        live: &Live,
+        patch: &AudioPatch,
+        main: &[Stereo],
+        side: Option<&[Stereo]>,
+        out: &mut [Stereo],
+        bay: &mut impl Patchbay,
+    ) {
         let mut at = 0;
         while at < main.len() {
             if self.phase == 0 {
+                let moved = bay.offsets(at);
+                self.brain.is_moved = moved.is_some();
+                self.brain.moved = moved.unwrap_or_default();
                 self.tick(live, patch);
             }
             let n = (SUB_BLOCK - self.phase).min(main.len() - at);
@@ -335,6 +384,8 @@ impl Processor {
                 &main[span.clone()],
                 side.map(|s| &s[span.clone()]),
                 &mut out[span],
+                at,
+                bay,
             );
             self.phase = (self.phase + n) % SUB_BLOCK;
             at += n;
@@ -360,12 +411,13 @@ impl Processor {
                     from: self.wanted,
                     to: target,
                     t: 0.0,
-                    step: SUB_BLOCK as f32 / (live.morph_seconds.max(0.001) * self.sr),
+                    step: SUB_BLOCK as f32
+                        / (stretch(live.morph_seconds, self.brain.moved.morph) * self.sr),
                 });
             } else {
                 self.morph = None;
                 self.wanted = target;
-                self.fade_seconds = live.glide_seconds.max(0.001);
+                self.fade_seconds = stretch(live.glide_seconds, self.brain.moved.glide);
             }
         }
 
@@ -452,8 +504,11 @@ impl Processor {
                 );
             }
         }
-        self.mix.aim(live.mix, first);
-        self.gain.aim(live.gain, first);
+        let moved = &self.brain.moved;
+        self.mix
+            .aim(plus(live.mix, moved.mix).clamp(0.0, 1.0), first);
+        self.gain
+            .aim(plus(live.gain, moved.gain).clamp(0.0, LOUDEST), first);
         let fall = 1.0 - SUB_BLOCK as f32 / (0.15 * self.sr);
         for l in &mut self.levels {
             *l *= fall;
@@ -479,13 +534,15 @@ impl Processor {
         }
     }
 
-    /// At most the rest of the current sub-block.
+    /// At most the rest of the current sub-block, which begins `at` samples into the block.
     fn run(
         &mut self,
         listen: Source,
         main: &[Stereo],
         side: Option<&[Stereo]>,
         out: &mut [Stereo],
+        at: usize,
+        bay: &mut impl Patchbay,
     ) {
         let n = main.len();
         // A host may send anything. NaN would live in the delay lines for good.
@@ -502,9 +559,17 @@ impl Processor {
             }
             b
         };
-        let main = &clean(main)[..n];
         let silence = [[0.0; 2]; SUB_BLOCK];
-        let side = side.map(clean);
+        let mut main = clean(main);
+        let mut side = side.map(clean);
+        if let Some(more) = bay.audio(Input::Main) {
+            mix_in(&mut main, &more[at..at + n]);
+        }
+        if let Some(more) = bay.audio(Input::Side) {
+            // It counts as something connected there.
+            mix_in(side.get_or_insert(silence), &more[at..at + n]);
+        }
+        let main = &main[..n];
         for i in 0..n {
             self.rings.main.push(main[i]);
             self.rings.side.push(side.as_ref().unwrap_or(&silence)[i]);
@@ -537,6 +602,8 @@ impl Processor {
         }
 
         let (new, old) = (self.active, self.active ^ 1);
+        let mut slots = [[0.0; SUB_BLOCK]; SLOTS];
+        let listens = bay.listens();
         for i in 0..n {
             let (gain_new, gain_old, t) = match &mut self.fade {
                 Some(f) => {
@@ -545,6 +612,18 @@ impl Processor {
                 }
                 None => (1.0, 0.0, 1.0),
             };
+            if listens {
+                let mono = |v: usize, s: usize| {
+                    let [l, r] = self.voices[v].outs()[s][i];
+                    0.5 * (l + r)
+                };
+                for (s, out) in slots.iter_mut().enumerate() {
+                    out[i] = mono(new, s) * gain_new;
+                    if gain_old > 0.0 {
+                        out[i] += mono(old, s) * gain_old;
+                    }
+                }
+            }
             let mut dry = self.dry.tick(main[i], self.totals[new]);
             if t < 1.0 && self.totals[new] != self.totals[old] {
                 let before = self.dry.peek(self.totals[old]);
@@ -562,6 +641,10 @@ impl Processor {
         }
         if self.fade.as_ref().is_some_and(|f| f.t >= 1.0) {
             self.fade = None;
+        }
+        if listens {
+            let signal = |from| self.brain.signal(from)[0];
+            bay.hear(at, &Heard::new(n, &slots, &signal));
         }
     }
 

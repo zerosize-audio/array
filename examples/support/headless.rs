@@ -48,6 +48,19 @@ pub struct Rig {
 }
 
 impl Rig {
+    /// Take the place in `studio` that the plugin takes when a host starts it. Without it, the
+    /// XMOD page has nothing to show.
+    #[allow(dead_code, reason = "each user takes a part of this module")]
+    pub fn join(&self, studio: &zerosize_xmod::Studio) {
+        let format = zerosize_xmod::Format {
+            host_rate: SR.into(),
+            engine_rate: SR.into(),
+            host_buffer: 512,
+            engine_buffer: array::xmod::CHUNK,
+        };
+        self.params.xmod.prepare(|| studio.clone(), format, false);
+    }
+
     pub fn new() -> Self {
         let (shared, ends) = Shared::new();
         shared.prepare(SR);

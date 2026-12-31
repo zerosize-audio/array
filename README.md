@@ -29,6 +29,20 @@ Everything that makes the sound is on one page, **SOUND**: the path through the 
 - **GRID** has all sixteen. Shift-click overwrites, Alt-click clears. MIDI notes can recall cells too (NOTES FROM).
 - **CAPTURE** freezes the last 30 seconds of output. A slot that HEARS RESAMPLE plays it, it is saved with the project, and the GRID page exports it as WAV.
 
+### XMOD: modulation between plugins
+
+![The XMOD page](docs/media/xmod.png)
+
+All Zerosize plugins that run on the computer see each other, in any host. The **XMOD** page has a grid of them: pick a cell, then + ROUTE, to let something in one move something in another. The project keeps the routes, and Ctrl or Cmd with Z on this page takes back the last change of a route.
+
+| | |
+| --- | --- |
+| Others can use | the four AGITATE and PEAK, the macros before and after SMOOTH, DELAY and LOOP, what is heard in the input (AMP, FLUX, F0, CONF, BRIGHT), velocity, pressure and slide, and as audio the output and each slot |
+| Others can move | the pad axes, knobs, MIX and SPREAD of each slot (all cursors together), MIX, GAIN, FEEDBACK, GRID's times, every knob of the macros, AGITATE and PEAK, and as audio the main input and the sidechain |
+| Not shared | choices and switches (engine, route, latency), because they have nothing in between; the host's AUTO lanes, connections and formulas, because what they move is shared itself; stored cells and the capture |
+
+A plugin that is moved by another waits for it. It reports the wait as latency, which the host makes up for. While others move its controls, no slot gets louder than +18 dB, whatever they do. Without a route the latency and every sample of the sound stay as they are.
+
 ### Expressions
 
 `= f0 + spread(i) * 0.12 * m1`
@@ -45,7 +59,7 @@ A source can only be driven by those before it: the input and MIDI, then the mac
 
 ## Building
 
-You need a current Rust toolchain. On Linux you also need the packages listed in [ci.yml](.github/workflows/ci.yml).
+You need a current Rust toolchain. XMOD needs libclang to build: `libclang-dev` on Linux, LLVM on Windows. On Linux you also need the other packages listed in [ci.yml](.github/workflows/ci.yml).
 
 ```sh
 cargo xtask bundle array --release
@@ -68,9 +82,10 @@ cargo run --example window                            # the real editor in a sma
 | `src/params.rs` | The host's parameters: a fixed tree of 128 |
 | `src/state.rs` | What a project and a preset file hold |
 | `src/shared.rs` | The exchange between editor and audio thread: triple buffers and atomics, no locks on the audio side |
+| `src/xmod` | What other plugins can hear and move, on the XMOD SDK of [zerosize-audio/mod](https://github.com/zerosize-audio/mod). `ports.rs` has one line for each port and `ids.txt` their ids, which projects store and which therefore never change |
 | `src/ui` | The editor, on [zerosize-ui](https://github.com/zerosize-audio/ui) |
 
-Everything the audio thread needs is allocated before processing starts. The latency depends only on the regime chosen in SETUP, never on the engines, so changing an engine doesn't make the host re-align its tracks.
+Everything the audio thread needs is allocated before processing starts. The latency depends on the regime chosen in SETUP and on what XMOD has to wait for, never on the engines, so changing an engine doesn't make the host re-align its tracks.
 
 ## Where it differs from the design document
 

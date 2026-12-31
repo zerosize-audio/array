@@ -44,6 +44,7 @@ fn the_binary_holds_both_plugins() {
 
 #[test]
 fn both_plugins_play() {
+    clap::alone();
     for id in ids() {
         let p = Instance::new(id, 48_000.0);
         let peak = play(&p, 200, (id == MIDI).then_some(60));
@@ -61,6 +62,7 @@ fn both_plugins_play() {
 
 #[test]
 fn state_survives_and_carries_over() {
+    clap::alone();
     let a = Instance::new(FX, 44_100.0);
     play(&a, 10, None);
     let state = a.save();
@@ -73,6 +75,7 @@ fn state_survives_and_carries_over() {
 
 #[test]
 fn the_parameters_are_fixed() {
+    clap::alone();
     let p = Instance::new(FX, 48_000.0);
     let params: &clap_plugin_params = p.extension(CLAP_EXT_PARAMS).expect("params");
     // SAFETY: the extension belongs to the living plugin.

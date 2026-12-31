@@ -51,11 +51,12 @@ const NOTE_SECONDS: f64 = 2.5;
 /// A recall that the audio thread has not confirmed by then never will be: it is not running.
 const RECALL_SECONDS: f64 = 1.0;
 
-pub const TABS: [&str; 5] = ["SOUND", "MODULATION", "GRID", "ANALYZER", "SETUP"];
+pub const TABS: [&str; 6] = ["SOUND", "MODULATION", "XMOD", "GRID", "ANALYZER", "SETUP"];
 const SOUND: usize = 0;
 const MODULATION: usize = 1;
-const GRID: usize = 2;
-const ANALYZER: usize = 3;
+const XMOD: usize = 2;
+const GRID: usize = 3;
+const ANALYZER: usize = 4;
 
 /// What the editor remembers between frames.
 struct State {
@@ -200,6 +201,8 @@ impl View {
         match st.tab {
             SOUND => sound(ui, &cx, st, page),
             MODULATION => modulation::show(ui, &cx, st, page),
+            // The page belongs to all plugins of the studio, and is laid out for the kit's frame.
+            XMOD => cx.params.xmod.show(ui, metrics::content_rect(screen)),
             GRID => grid_view::show(ui, &cx, st, page),
             ANALYZER => analyzer::show(ui, &cx, st, page),
             _ => setup::show(ui, &cx, st, page),
@@ -264,6 +267,10 @@ fn catch_up(ui: &Ui, cx: &Cx, st: &mut State) {
 
 fn header(ui: &mut Ui, cx: &Cx, st: &mut State) {
     let p = cx.params;
+    if st.tab == XMOD {
+        Header::new("ARRAY").show(ui, |ui| p.xmod.readouts(ui), |ui| p.xmod.tools(ui));
+        return;
+    }
     let can = st.history.can();
     let mut undo = None;
     let mut told = "";

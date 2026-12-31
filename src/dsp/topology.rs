@@ -2,8 +2,9 @@
 
 use super::cursor::{MAX_TAPS, SUB_BLOCK, SimdLanes, TapLanes};
 use super::engines::{Context, EngineSet, Frame, Stereo};
-use super::filter::{DcBlock, Glide, one_pole};
+use super::filter::{DcBlock, Glide, one_pole, soft_bound};
 use super::mod_dag::{Brain, ModPatch};
+use super::patchbay::plus;
 use super::ring::StereoDelay;
 use super::scene::{SLOTS, SPECTRAL_LATENCY, Scene, SlotScene, Structure};
 use super::spec::{Source, Topology};
@@ -120,6 +121,25 @@ pub struct Voice {
     back_gain: Glide,
     back_dc: DcBlock,
     fresh: bool,
+    /// Whether other plugins move our controls.
+    guarded: bool,
+    /// What each slot put out last.
+    outs: [Block; SLOTS],
+}
+
+/// The highest level that an engine puts out as it is while others move its controls: 12 dB
+/// over full scale. Above it, the level bends towards twice as much. A narrow, resonant and
+/// boosted band, swept over a loud tone, would otherwise be a hundred times louder than its
+/// input. Our own patches may do that, and sound as they always have.
+const HOT: f32 = 4.0;
+
+#[inline]
+fn ceiling(v: f32) -> f32 {
+    if v.abs() > HOT {
+        HOT * soft_bound(v / HOT)
+    } else {
+        v
+    }
 }
 
 impl Voice {
@@ -138,7 +158,14 @@ impl Voice {
             back_gain: Glide::default(),
             back_dc,
             fresh: true,
+            guarded: false,
+            outs: [SILENCE; SLOTS],
         }
+    }
+
+    /// What each slot put out in the last `process`.
+    pub fn outs(&self) -> &[Block; SLOTS] {
+        &self.outs
     }
 
     pub fn structure(&self) -> &Structure {
@@ -191,7 +218,9 @@ impl Voice {
             };
             engine.control(&slot.frame, &cx);
         }
-        self.back_gain.aim(scene.feedback, self.fresh);
+        self.guarded = brain.is_moved;
+        let feedback = plus(scene.feedback, brain.moved.feedback).clamp(0.0, 1.0);
+        self.back_gain.aim(feedback, self.fresh);
         self.fresh = false;
     }
 
@@ -208,6 +237,11 @@ impl Voice {
             slot.engines
                 .get(self.structure.engines[s])
                 .process(x, side, &mut out[..n]);
+            if self.guarded {
+                for v in out[..n].iter_mut().flatten() {
+                    *v = ceiling(*v);
+                }
+            }
         }
         for (x, out) in x.iter().zip(&mut out) {
             let dry = slot.dry.tick(*x, late);
@@ -216,6 +250,7 @@ impl Voice {
                 out[c] = dry[c] + (out[c] - dry[c]) * m;
             }
         }
+        self.outs[s] = out;
         out
     }
 
