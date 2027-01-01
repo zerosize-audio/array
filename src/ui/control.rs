@@ -6,7 +6,7 @@ use egui::{
 };
 use nice_plug::prelude::{Enum, EnumParam, FloatParam, Param, ParamSetter};
 use zerosize_ui::text::{ellipsize, mono, resolve_in};
-use zerosize_ui::{Knob, KnobSize, Skin, Slider, Stepper, Type, entry, metrics, paint_tracked};
+use zerosize_ui::{Segment, Skin, Slider, Stepper, Type, entry, metrics, paint_tracked};
 
 use super::State;
 use crate::dsp::Telemetry;
@@ -26,8 +26,11 @@ pub const TINY: Type = Type {
     size: 11.0,
     tracking: 0.5,
 };
-/// Resolution of the kit's integer controls over a continuous range.
-const FINE: i32 = 1000;
+/// Steps of the kit's integer slider over a continuous range: about one a point, and a notch of
+/// the wheel each.
+const FINE: i32 = 250;
+/// From the right edge of a slider's value cell to the value.
+const INSET: f32 = 4.0;
 /// How deep a freshly dropped modulator reaches.
 pub const DROP_AMOUNT: f32 = 0.25;
 
@@ -265,12 +268,17 @@ pub struct Typed {
 
 impl Typed {
     pub fn open(cx: &Cx, to: Dest, at: Rect) -> Option<Self> {
+        Self::with(cx, to, at, cx.value(to))
+    }
+
+    /// Open the field with `v`, where the value itself is on its way back to that.
+    pub fn with(cx: &Cx, to: Dest, at: Rect, v: f32) -> Option<Self> {
         let spec = cx.spec(to)?;
         let text = cx
             .patch
             .mods
             .expression(to)
-            .map_or_else(|| spec.map.text(cx.value(to)), str::to_owned);
+            .map_or_else(|| spec.map.text(v), str::to_owned);
         Some(Self {
             to,
             text,
@@ -418,92 +426,46 @@ pub fn target(ui: &Ui, cx: &Cx, st: &mut State, rect: Rect, to: Dest) {
     st.targets.push((rect, from, to));
 }
 
-/// What a chip shows.
-pub struct Chip<'a> {
-    pub text: &'a str,
-    /// What the source puts out now, 0..=1.
-    pub level: Option<f32>,
-}
-
-/// The look of a chip: its name over its level.
-pub fn face(ui: &Ui, cx: &Cx, rect: Rect, look: &Chip, hot: bool, on: bool) {
-    let skin = cx.skin;
-    let corner = CornerRadius::same(metrics::RADIUS_MD);
-    // Short names stand in a row and need an edge; those of a list do not.
-    let short = rect.width() < 100.0;
-    let border = match (on, hot) {
-        (true, _) if short => skin.accent,
-        (_, true) => skin.ink,
-        _ if short => skin.line_hi(),
-        _ => Color32::TRANSPARENT,
-    };
-    ui.painter().rect_stroke(
-        rect,
-        corner,
-        Stroke::new(1.0_f32, border),
-        StrokeKind::Inside,
-    );
-    if let Some(v) = look.level.filter(|_| short) {
-        let track = Rect::from_min_max(
-            Pos2::new(rect.left() + 1.0, rect.bottom() - 3.0),
-            rect.max - vec2(1.0, 1.0),
-        );
-        let lit = track.with_max_x(track.left() + track.width() * v.clamp(0.0, 1.0));
-        ui.painter().rect_filled(lit, 0.0, skin.ink_3());
-    }
-    let color = if on || hot { skin.ink } else { skin.ink_2() };
-    let style = Type::VALUE_SM;
-    if short {
-        label(
-            ui,
-            rect.center(),
-            Align2::CENTER_CENTER,
-            look.text,
-            style,
-            color,
-        );
-    } else {
-        let at = Pos2::new(rect.left() + 12.0, rect.center().y);
-        clipped(ui, at, rect.width() - 24.0, look.text, style, color);
-        if let Some(v) = look.level {
-            let start = Pos2::new(rect.left() + 124.0, rect.center().y - 1.0);
-            let track = Rect::from_min_size(start, vec2(84.0, 2.0));
-            ui.painter().rect_filled(track, 0.0, skin.line());
-            let lit = track.with_max_x(track.left() + track.width() * v.clamp(0.0, 1.0));
-            ui.painter().rect_filled(lit, 0.0, skin.ink_2());
-        }
-    }
-}
-
-/// A source to drag onto a control. Whether it was clicked instead.
-pub fn chip(ui: &Ui, cx: &Cx, st: &mut State, rect: Rect, from: Origin, look: &Chip) -> bool {
-    let id = ui.scope_id().with(("chip", from));
+/// The handle of a source: drag it onto a control, or click it and then the control.
+pub fn handle(ui: &Ui, cx: &Cx, st: &mut State, at: Pos2, from: Origin) {
+    let hit = Rect::from_center_size(at, vec2(24.0, 24.0));
+    let id = ui.scope_id().with(("handle", from));
     let resp = ui
-        .interact(rect, id, Sense::click_and_drag())
+        .interact(hit, id, Sense::click_and_drag())
         .on_hover_cursor(egui::CursorIcon::Grab);
     if resp.drag_started() {
         st.carry = Some(from);
         st.armed = false;
     }
+    if resp.clicked() && st.carry.is_none() {
+        arm(st, from);
+    }
     if resp.hovered() {
         st.lit = Some(from);
-        st.info = "Drag it onto a knob, an axis or a cursor. Click it to set it up. What it moves is ringed.";
+        st.info = "Drag it onto a control, or click it and then the control. Framed are those it moves already.";
     }
+    let wires = &cx.patch.mods.connections;
+    let is_used = wires.iter().any(|c| c.from == from);
     // In accent where it drives the control in focus.
-    let mods = &cx.patch.mods;
-    let drives = mods
-        .connections
-        .iter()
-        .any(|c| c.from == from && c.to == st.focus);
-    face(
-        ui,
-        cx,
-        rect,
-        look,
-        resp.hovered(),
-        drives || st.carry == Some(from),
-    );
-    resp.clicked()
+    let drives = wires.iter().any(|c| c.from == from && c.to == st.focus);
+    let color = if drives || resp.hovered() || st.carry == Some(from) {
+        cx.skin.accent
+    } else {
+        cx.skin.ink
+    };
+    let p = ui.painter();
+    p.circle(at, 6.0, cx.skin.ground, Stroke::new(1.2_f32, color));
+    if is_used {
+        p.circle_filled(at, 3.0, color);
+    }
+}
+
+/// Pick `from` up without a button held: the next click puts it down, on SOUND.
+pub fn arm(st: &mut State, from: Origin) {
+    st.carry = Some(from);
+    st.armed = true;
+    st.picked = true;
+    st.tab = super::SOUND;
 }
 
 /// The carried modulator under the pointer, and what happens when it is let go.
@@ -564,13 +526,6 @@ pub fn finish_carry(ui: &Ui, cx: &Cx, st: &mut State) {
     }
 }
 
-fn steps_of(map: Map, fine: i32) -> i32 {
-    match map {
-        Map::Steps(names) => names.len() as i32 - 1,
-        _ => fine,
-    }
-}
-
 /// Where a bipolar value has its zero.
 fn origin_of(map: Map, last: i32) -> i32 {
     match map {
@@ -580,7 +535,7 @@ fn origin_of(map: Map, last: i32) -> i32 {
 }
 
 /// Whether `add` opened the kit's own field, which is closed again: ours takes expressions.
-fn wants_typing<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+pub fn wants_typing<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let before = entry::open_text(ui.ctx()).is_some();
     let r = add(ui);
     let opened = !before && entry::open_text(ui.ctx()).is_some();
@@ -590,57 +545,208 @@ fn wants_typing<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     (r, opened)
 }
 
-/// A kit knob bound to `to`, with the live value of every cursor on its ring.
-pub fn knob(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, to: Dest) {
-    ring(ui, cx, st, at, to, KnobSize::Medium);
+/// What something was before it was pressed, for a double-click to go back to.
+pub struct Pressed<T>(Option<(Dest, T, f64)>);
+
+impl<T> Default for Pressed<T> {
+    fn default() -> Self {
+        Self(None)
+    }
 }
 
-/// A small one without a caption.
-pub fn knob_small(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, to: Dest) {
-    ring(ui, cx, st, at, to, KnobSize::Small);
+impl<T: Copy> Pressed<T> {
+    /// Call it in every frame with what `to` is `now`.
+    pub fn before(&mut self, ui: &Ui, resp: &Response, to: Dest, now: T) -> Option<T> {
+        /// Between two presses that belong together, as the kit counts them.
+        const DOUBLE: f64 = 0.3;
+        let (is_pressed, time) = ui.input(|i| (i.pointer.primary_pressed(), i.time));
+        let is_second = |(at, _, t): &(Dest, T, f64)| *at == to && time - t <= DOUBLE;
+        if is_pressed && resp.hovered() && !self.0.as_ref().is_some_and(is_second) {
+            self.0 = Some((to, now, time));
+        }
+        self.0.filter(|(at, ..)| *at == to).map(|(_, v, _)| v)
+    }
 }
 
-fn ring(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, to: Dest, size: KnobSize) {
-    let Some(spec) = cx.spec(to) else { return };
-    let last = steps_of(spec.map, FINE);
-    let mut v = (cx.value(to) * last as f32).round() as i32;
-    let format = |v: i32| spec.map.text(v as f32 / last as f32);
-    let name = if size == KnobSize::Medium {
-        spec.name
-    } else {
-        ""
+/// The kit's slider over a normalised value, with a thumb.
+pub fn slide(
+    ui: &mut Ui,
+    cx: &Cx,
+    at: Rect,
+    readout: f32,
+    v: &mut f32,
+    spec: &Spec,
+    salt: impl egui::AsIdSalt,
+) -> Response {
+    let last = match spec.map {
+        Map::Steps(names) => names.len() as i32 - 1,
+        _ => FINE,
     };
-    let ring = Rect::from_center_size(
-        Pos2::new(at.center().x, at.top() + size.diameter() / 2.0),
-        vec2(size.diameter(), size.diameter()),
-    );
-    let (resp, typing) = wants_typing(ui, |ui| {
-        Knob::new(&mut v, 0..=last)
-            .label(name)
-            .size(size)
-            .format(&format)
-            .default((spec.default * last as f32).round() as i32)
-            .origin(origin_of(spec.map, last))
-            .wheel_step((last / 100).max(1))
-            .id_salt(to)
-            .show_at(ui, at)
+    let exact = *v;
+    let before = (exact * last as f32).round() as i32;
+    let mut i = before;
+    // Between two steps the value is shown as it is.
+    let format = |i: i32| {
+        spec.map.text(if i == before {
+            exact
+        } else {
+            i as f32 / last as f32
+        })
+    };
+    let origin = origin_of(spec.map, last);
+    let track = track_of(at, readout);
+    // The kit keeps its values four points from the right.
+    let place = Rect::from_center_size(at.center(), vec2(at.width(), Slider::HEIGHT))
+        .with_max_x(at.right() + INSET);
+    let read = |t: &str| spec.map.read(t).map(|n| (n * last as f32).round() as i32);
+    let resp = row(ui, place, 0.0, |ui| {
+        ui.add(
+            Slider::new(&mut i, 0..=last)
+                .origin(origin)
+                .default((spec.default * last as f32).round() as i32)
+                .track(track.width())
+                .readout(if readout > 0.0 { readout + INSET } else { 0.0 })
+                .format(&format)
+                .parse(&read)
+                .id_salt(salt),
+        )
     });
-    cx.commit(to, &resp, v as f32 / last as f32);
-    if resp.drag_started() || resp.clicked() || resp.changed() {
+    if i != before {
+        *v = i as f32 / last as f32;
+    }
+    let p = ui.painter();
+    if origin > 0 {
+        let x = egui::lerp(track.x_range(), origin as f32 / last as f32);
+        let y = track.center().y;
+        p.vline(x, y - 5.0..=y + 5.0, Stroke::new(1.0_f32, cx.skin.ink_3()));
+    }
+    thumb(p, cx, track, *v);
+    resp
+}
+
+/// The thumb of a slider at `v` of `track`, and within it at both ends.
+fn thumb(p: &egui::Painter, cx: &Cx, track: Rect, v: f32) {
+    const SIZE: egui::Vec2 = vec2(14.0, 6.0);
+    let way = track.x_range().shrink(SIZE.x / 2.0);
+    let x = egui::lerp(track.x_range(), v.clamp(0.0, 1.0)).clamp(way.min, way.max);
+    let at = Rect::from_center_size(Pos2::new(x, track.center().y), SIZE);
+    p.rect_filled(at, CornerRadius::same(3), cx.skin.ink);
+}
+
+/// Where the track of a slider in `at` runs.
+fn track_of(at: Rect, readout: f32) -> Rect {
+    let cell = if readout > 0.0 {
+        Slider::GAP + readout
+    } else {
+        0.0
+    };
+    Rect::from_center_size(at.center(), vec2(at.width(), 2.0)).with_max_x(at.right() - cell)
+}
+
+/// A slider bound to `to`, with the live value of every cursor on its track.
+pub fn fader(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, readout: f32, to: Dest) -> Response {
+    let track = track_of(at, readout);
+    let Some(spec) = cx.spec(to) else {
+        return ui.interact(at, ui.scope_id().with(to), Sense::hover());
+    };
+    let mut v = cx.value(to);
+    let old = v;
+    let (resp, typing) = wants_typing(ui, |ui| slide(ui, cx, at, readout, &mut v, spec, to));
+    if let Some(old) = st.pressed.before(ui, &resp, to, old)
+        && typing
+    {
+        // The first click moved it. Back to what it was, and not to the nearest step.
+        v = old;
+    }
+    cx.commit(to, &resp, v);
+    if typing || resp.drag_started() || resp.clicked() || resp.changed() {
         st.focus = to;
     }
     if typing {
-        st.focus = to;
-        st.typed = Typed::open(cx, to, ring);
+        st.typed = Typed::with(cx, to, track, v);
     }
-    if resp.secondary_clicked() {
+    let y = track.center().y;
+    for v in cx.live(to).unwrap_or_default() {
+        let at = Pos2::new(egui::lerp(track.x_range(), v.clamp(0.0, 1.0)), y);
+        ui.painter().circle_filled(at, 2.5, cx.skin.accent);
+    }
+    moved(ui, cx, track, to);
+    resp
+}
+
+/// A dot under the start of a track whose control something moves.
+pub fn moved(ui: &Ui, cx: &Cx, track: Rect, to: Dest) {
+    let m = &cx.patch.mods;
+    let is_moved = m.expression(to).is_some()
+        || m.auto_of(to).is_some()
+        || m.connections.iter().any(|c| c.to == to);
+    if is_moved {
+        let at = Pos2::new(track.left() + 2.5, track.center().y + 8.0);
+        ui.painter().circle_filled(at, 2.5, cx.skin.accent);
+    }
+}
+
+/// A frame around a control that the source under the pointer moves.
+pub fn frame_if_hot(ui: &Ui, cx: &Cx, st: &State, r: Rect, to: Dest) {
+    let wires = &cx.patch.mods.connections;
+    if wires.iter().any(|c| c.to == to && Some(c.from) == st.hot) {
+        ui.painter().rect_stroke(
+            r,
+            CornerRadius::same(metrics::RADIUS_LG),
+            Stroke::new(1.0_f32, cx.skin.accent),
+            StrokeKind::Inside,
+        );
+    }
+}
+
+/// As many choices stand side by side; of more a slider picks one.
+const CHOICES: usize = 4;
+/// Width of the value right of a slider.
+pub const VALUE_W: f32 = 76.0;
+
+/// A control on a line of its own: its name, and a slider with its value or the choices there
+/// are.
+pub fn param(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, name_w: f32, to: Dest) {
+    let Some(spec) = cx.spec(to) else { return };
+    let around = r.expand2(vec2(8.0, 0.0));
+    let line = ui.interact(r, ui.scope_id().with(("line", to)), Sense::click());
+    let body = r.with_min_x(r.left() + name_w);
+    let resp = if let Map::Steps(names) = spec.map
+        && names.len() <= CHOICES
+    {
+        let now = spec.map.step(cx.value(to));
+        let mut i = now;
+        options(ui, body, names, &mut i, to);
+        if i != now {
+            cx.write(to, i as f32 / (names.len() - 1) as f32);
+            st.focus = to;
+        }
+        moved(
+            ui,
+            cx,
+            body.with_max_x(body.left() + 4.0)
+                .translate(vec2(-14.0, -8.0)),
+            to,
+        );
+        line.clone()
+    } else {
+        fader(ui, cx, st, body, VALUE_W, to)
+    };
+    if line.clicked() {
+        st.focus = to;
+    }
+    if line.double_clicked() {
+        st.typed = Typed::open(cx, to, body);
+    }
+    if line.secondary_clicked() || resp.secondary_clicked() {
         toggle_lock(cx, to);
     }
-    if resp.hovered() {
+    let is_over = st.carry.is_none() && ui.rect_contains_pointer(r);
+    if is_over {
         st.info = if can_lock(to) {
-            "Drag or turn the wheel. Double-click types a value or a formula. R makes it random, right-click locks it."
+            "Double-click types a value or a formula. R makes it random, right-click locks it against RANDOM."
         } else {
-            "Drag or turn the wheel. Double-click types a value or a formula. R makes it random."
+            "Double-click types a value or a formula. R makes it random."
         };
         if st.typed.is_none() && ui.input(|i| i.key_pressed(egui::Key::R)) {
             let v = cx.value(to);
@@ -648,57 +754,80 @@ fn ring(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, to: Dest, size: KnobSize
             st.focus = to;
         }
     }
-    for v in cx.live(to).unwrap_or_default() {
-        // The kit's sweep: 270 degrees from the bottom left.
-        let angle = std::f32::consts::PI * (0.75 + 1.5 * v);
-        let d = egui::Vec2::angled(angle);
-        let r = size.diameter() / 2.0;
-        ui.painter().line_segment(
-            [ring.center() + d * (r + 4.0), ring.center() + d * (r + 9.0)],
-            Stroke::new(2.0_f32, cx.skin.ink_3()),
-        );
+    let color = if st.focus == to {
+        cx.skin.accent
+    } else if is_over {
+        cx.skin.ink
+    } else {
+        cx.skin.ink_2()
+    };
+    let at = r.left_center();
+    label(ui, at, Align2::LEFT_CENTER, spec.name, Type::CAPTION, color);
+    if is_locked(cx, to) {
+        padlock(ui, Pos2::new(body.left() - 12.0, r.center().y), cx.skin.ink);
     }
-    marks(ui, cx, st, ring, name, to);
-    target(
-        ui,
-        cx,
-        st,
-        ring.expand2(vec2(10.0, 4.0)).with_max_y(at.bottom()),
-        to,
-    );
+    frame_if_hot(ui, cx, st, around, to);
+    target(ui, cx, st, around, to);
 }
 
-/// A dot where something moves `to`, a line under the name of the one in focus, and its lock.
-fn marks(ui: &Ui, cx: &Cx, st: &State, ring: Rect, name: &str, to: Dest) {
-    let m = &cx.patch.mods;
+fn padlock(ui: &Ui, at: Pos2, color: Color32) {
     let p = ui.painter();
-    let moved = m.expression(to).is_some()
-        || m.auto_of(to).is_some()
-        || m.connections.iter().any(|c| c.to == to);
-    if moved {
-        let at = ring.center() + egui::Vec2::angled(-0.7) * (ring.width() / 2.0 + 10.0);
-        p.circle_filled(at, 3.0, cx.skin.accent);
+    let body = Rect::from_center_size(at + vec2(0.0, 2.0), vec2(8.0, 6.0));
+    p.rect_filled(body, CornerRadius::same(1), color);
+    let bow = Rect::from_center_size(at - vec2(0.0, 2.0), vec2(5.0, 6.0));
+    let line = Stroke::new(1.2_f32, color);
+    p.rect_stroke(bow, CornerRadius::same(2), line, StrokeKind::Inside);
+}
+
+/// The kit's inline choices from the left of `at`, on the line of the text beside them.
+pub fn options(
+    ui: &mut Ui,
+    at: Rect,
+    names: &[&str],
+    i: &mut usize,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+) {
+    ui.push_id(egui::Id::unique(("options", salt)), |ui| {
+        row(ui, at.translate(vec2(0.0, -2.0)), 0.0, |ui| {
+            ui.add(Segment::new(i, names).style(Type::VALUE_SM).gap(18.0));
+        });
+    });
+}
+
+/// A line like that of [`param`] for a parameter that nothing in the plugin moves.
+pub fn setting(
+    ui: &mut Ui,
+    cx: &Cx,
+    r: Rect,
+    name_w: f32,
+    p: &FloatParam,
+    spec: &Spec,
+    name: &str,
+) {
+    let ink = cx.skin.ink_2();
+    label(
+        ui,
+        r.left_center(),
+        Align2::LEFT_CENTER,
+        name,
+        Type::CAPTION,
+        ink,
+    );
+    let mut v = p.unmodulated_normalized_value();
+    let body = r.with_min_x(r.left() + name_w);
+    let resp = slide(ui, cx, body, VALUE_W, &mut v, spec, p.name());
+    if resp.drag_started() {
+        cx.set.begin_set_parameter(p);
     }
-    // The source under the pointer shows where it goes.
-    if m.connections
-        .iter()
-        .any(|c| c.to == to && Some(c.from) == st.hot)
-    {
-        let around = Stroke::new(1.0_f32, cx.skin.accent);
-        p.circle_stroke(ring.center(), ring.width() / 2.0 + 5.0, around);
+    if resp.changed() {
+        if resp.dragged() || resp.drag_stopped() {
+            cx.set.set_parameter_normalized(p, v);
+        } else {
+            gesture(&cx.set, p, v);
+        }
     }
-    if is_locked(cx, to) {
-        let at = ring.center() + vec2(0.0, 24.0);
-        label(ui, at, Align2::CENTER_CENTER, "LOCK", TINY, cx.skin.ink_3());
-    }
-    if st.focus == to && !name.is_empty() {
-        let w = zerosize_ui::tracked_width(p, Type::CAPTION, name);
-        let at = ring.center_bottom() + vec2(0.0, 28.0);
-        p.rect_filled(
-            Rect::from_center_size(at, vec2(w, 2.0)),
-            0.0,
-            cx.skin.accent,
-        );
+    if resp.drag_stopped() {
+        cx.set.end_set_parameter(p);
     }
 }
 
@@ -745,13 +874,14 @@ pub fn wire(ui: &mut Ui, cx: &Cx, r: Rect, i: usize, name: &str) {
     );
     let mut amount = (c.amount * 100.0).round() as i32;
     let format = |v: i32| format!("{v:+} %");
+    let width = r.width() - NAME - VALUE - Slider::GAP - 32.0;
     // The kit's slider is taller than a row, and centred on it.
-    let track = r.with_min_x(r.left() + NAME).expand2(vec2(0.0, 4.0));
-    row(ui, track, 0.0, |ui| {
+    let place = r.with_min_x(r.left() + NAME).expand2(vec2(0.0, 4.0));
+    row(ui, place, 0.0, |ui| {
         let slider = Slider::new(&mut amount, -100..=100)
             .origin(0)
             .default(0)
-            .track(r.width() - NAME - VALUE - Slider::GAP - 32.0)
+            .track(width)
             .readout(VALUE)
             .format(&format)
             .id_salt(("wire", i));
@@ -759,6 +889,9 @@ pub fn wire(ui: &mut Ui, cx: &Cx, r: Rect, i: usize, name: &str) {
             shared.edit(|p| p.mods.connections[i].amount = amount as f32 / 100.0);
         }
     });
+    let track = Rect::from_center_size(place.center(), vec2(place.width(), 2.0))
+        .with_max_x(place.left() + width);
+    thumb(ui.painter(), cx, track, (amount as f32 / 100.0 + 1.0) / 2.0);
     if cross(ui, cx, r, i) {
         // Not `swap_remove`: copies of one source count in their order.
         shared.edit(|p| p.mods.connections.remove(i));
@@ -797,6 +930,7 @@ pub fn choice<E: Enum + PartialEq + Copy + 'static>(
     set: &ParamSetter,
     param: &EnumParam<E>,
     caption: &str,
+    style: Type,
 ) -> Option<E> {
     let names = E::variants();
     let mut i = param.value().to_index() as i32;
@@ -806,7 +940,7 @@ pub fn choice<E: Enum + PartialEq + Copy + 'static>(
         Stepper::new(&mut i, 0..=names.len() as i32 - 1)
             .caption(caption)
             .format(&name)
-            .style(Type::VALUE_SM)
+            .style(style)
             .wrap(true)
             .fit_value(true)
             .list(names.len())

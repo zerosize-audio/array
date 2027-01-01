@@ -29,7 +29,7 @@ use nice_plug_egui::{
     EguiEditor, EguiEditorState, EguiNiceSettings, Frame, NiceEguiApp, RepaintNotifier, baseview,
     create_egui_editor,
 };
-use zerosize_ui::{Button, Capsule, Header, Skin, Spread, TabBar, metrics, window};
+use zerosize_ui::{Button, Header, Skin, Spread, TabBar, metrics, window};
 
 use crate::dsp::cursor::Rng;
 use crate::dsp::mod_dag::{Dest, Origin, Target};
@@ -37,7 +37,7 @@ use crate::params::{ArrayParams, GAIN, UNIT};
 use crate::state::Patch;
 use analyzer::Analyzer;
 use backdrop::Station;
-use control::{Cx, TINY, Typed, prose, rule, stepper};
+use control::{Cx, Pressed, TINY, Typed, prose, rule, stepper};
 use files::{Done, Job};
 use history::History;
 use modulation::Traces;
@@ -51,6 +51,8 @@ pub const SKIN: Skin = Skin::from_hex(0xFF_FF_FF, 0x0A_0A_0A, 0x1F_45_FF);
 pub const DESIGN: (u32, u32) = (1280, 960);
 
 const FRAME: Duration = Duration::from_millis(16);
+/// How much of the station the pages cover, of 255.
+const VEIL: u8 = 120;
 /// How long a message stays.
 const NOTE_SECONDS: f64 = 2.5;
 /// A recall that the audio thread has not confirmed by then never will be: it is not running.
@@ -89,6 +91,7 @@ struct State {
     morph: Option<f32>,
     targets: Vec<(Rect, Origin, Dest)>,
     typed: Option<Typed>,
+    pressed: Pressed<f32>,
     pad: Pad,
     traces: Traces,
     /// How far RND goes.
@@ -125,6 +128,7 @@ impl Default for State {
             morph: None,
             targets: Vec::new(),
             typed: None,
+            pressed: Pressed::default(),
             pad: Pad::default(),
             traces: Traces::default(),
             amount: 0.5,
@@ -217,18 +221,24 @@ impl View {
             &cx,
             st,
         );
-        let page = at(40.0, 84.0, 1200.0, 734.0);
+        // The station stands back where there is something to read. SETUP leaves it its room.
+        if matches!(st.tab, SOUND | MODULATION | GRID | ANALYZER) {
+            let plate = metrics::plate_rect(screen).shrink(1.0);
+            ui.painter()
+                .rect_filled(plate, 0.0, control::tint(cx.skin.ground, VEIL));
+        }
+        let page = at(40.0, 84.0, 1200.0, 750.0);
         st.traces.push(&cx);
         match st.tab {
-            SOUND => sound(ui, &cx, st, page),
+            SOUND => sound(ui, &cx, st, at(40.0, 72.0, 1200.0, 762.0)),
             MODULATION => modulation::show(ui, &cx, st, page),
             // The page belongs to all plugins of the studio, and is laid out for the kit's frame.
             XMOD => cx.params.xmod.show(ui, metrics::content_rect(screen)),
             GRID => grid_view::show(ui, &cx, st, page),
             ANALYZER => analyzer::show(ui, &cx, st, page),
-            _ => setup::show(ui, &cx, st, page),
+            _ => setup::show(ui, &cx, page),
         }
-        info(ui, &cx, st, at(40.0, 838.0, 1200.0, 24.0));
+        info(ui, &cx, st, at(40.0, 842.0, 1200.0, 24.0));
         let bar = at(10.0, 960.0 - metrics::TABBAR_H, 1260.0, metrics::TABBAR_H);
         child(ui, bar).add(TabBar::new(&mut st.tab, &TABS).spread(Spread::Edges));
 
@@ -294,7 +304,6 @@ fn header(ui: &mut Ui, cx: &Cx, st: &mut State) {
     }
     let can = st.history.can();
     let mut undo = None;
-    let mut told = "";
     Header::new("ARRAY").show(
         ui,
         |ui| {
@@ -304,14 +313,6 @@ fn header(ui: &mut Ui, cx: &Cx, st: &mut State) {
             stepper(ui, &cx.set, &p.gain, &GAIN, "OUT");
         },
         |ui| {
-            let mut frozen = p.rings().resample.is_frozen();
-            let capture = ui.add(Capsule::new(&mut frozen, "CAPTURE"));
-            if capture.hovered() {
-                told = "Freezes the last 30 seconds of output for slots that hear RESAMPLE. GRID shows it and saves it.";
-            }
-            if capture.changed() {
-                p.shared.set_capture(frozen);
-            }
             for (name, forward) in [("REDO", true), ("UNDO", false)] {
                 let button = ui.add_enabled(can[usize::from(forward)], Button::new(name));
                 if button.clicked() {
@@ -320,9 +321,6 @@ fn header(ui: &mut Ui, cx: &Cx, st: &mut State) {
             }
         },
     );
-    if !told.is_empty() {
-        st.info = told;
-    }
     if let Some(forward) = undo {
         history::step(cx, st, forward);
     }
@@ -332,29 +330,27 @@ fn header(ui: &mut Ui, cx: &Cx, st: &mut State) {
 fn sound(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     let part =
         |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(at.min + vec2(x, y), vec2(w, h));
-    let (left, gap) = (600.0, 40.0);
-    let right = at.width() - left - gap;
+    let (left, gap) = (680.0, 40.0);
+    let (side, right) = (left + gap, at.width() - left - gap);
     route::show(
         ui,
         cx,
         st,
-        part(0.0, 0.0, left, 80.0),
-        part(left + gap, 0.0, right, 80.0),
+        part(0.0, 0.0, left, 62.0),
+        part(side, 0.0, right, 62.0),
     );
-    rule(ui, cx, at.x_range(), at.top() + 94.0);
-    pad_2d::show(ui, cx, st, part(0.0, 110.0, left, 470.0));
-    slot_panel::show(ui, cx, st, part(left + gap, 110.0, right, 470.0));
-    rule(ui, cx, at.x_range(), at.top() + 594.0);
-    sources::show(ui, cx, st, part(0.0, 610.0, at.width(), 112.0));
+    rule(ui, cx, at.x_range(), at.top() + 74.0);
+    pad_2d::show(ui, cx, st, part(0.0, 84.0, left, 512.0));
+    slot_panel::show(ui, cx, st, part(side, 84.0, right, 512.0));
+    rule(ui, cx, at.x_range(), at.top() + 612.0);
+    sources::show(ui, cx, st, part(0.0, 624.0, at.width(), 134.0));
 }
 
 /// What can be done with the thing under the pointer.
 fn info(ui: &Ui, cx: &Cx, st: &State, at: Rect) {
     let text = match st.carry {
-        Some(_) if st.armed => {
-            "Click a knob, an axis or a cursor to connect it. Escape puts it back."
-        }
-        Some(_) => "Let go over a knob, an axis or a cursor. With Ctrl or Cmd it starts at 0 %.",
+        Some(_) if st.armed => "Click a control or a cursor to connect it. Escape puts it back.",
+        Some(_) => "Let go over a control or a cursor. With Ctrl or Cmd it starts at 0 %.",
         None if !st.info.is_empty() => st.info,
         None if st.tab == SOUND => "Point at something to read here what it does.",
         None => "",

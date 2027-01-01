@@ -2,7 +2,7 @@
 
 `cargo run --release --example demos -- target/demos` renders these as WAV files. Add a part of a name to render only the demos that match, such as `-- target/demos 13-`. The phrases and the patches are code: [sources.rs](../examples/demos/sources.rs) and [patches.rs](../examples/demos/patches.rs).
 
-Demos 01 to 06 use the factory presets. For 08 to 27 the patch is written next to the WAV, as an `.array.json` file that **LOAD** on the SETUP page opens. All but the tour play two bars dry first, and dry and wet are made equally loud unless a peak would clip.
+Demos 01 to 06 use the factory presets. For 08 to 27 the patch is written next to the WAV, as an `.array.json` file that **LOAD FILE** in the list of presets opens. All but the tour play two bars dry first, and dry and wet are made equally loud unless a peak would clip.
 
 | | Patch | What you hear |
 | --- | --- | --- |

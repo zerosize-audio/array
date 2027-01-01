@@ -4,16 +4,17 @@ use egui::{Align2, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, U
 use zerosize_ui::{Type, metrics};
 
 use super::State;
-use super::control::{Cx, TINY, choice, label, prose, row, stepper};
+use super::control::{Cx, TINY, choice, label, row, stepper, target};
+use crate::dsp::mod_dag::{Dest, Target};
 use crate::dsp::scene::SLOTS;
 use crate::dsp::spec::Topology;
 use crate::params::{SLOT_NAMES, UNIT, gesture};
 
-const BOX: egui::Vec2 = vec2(142.0, 34.0);
+const BOX: egui::Vec2 = vec2(160.0, 28.0);
 /// Between two boxes side by side.
 const GAP: f32 = 32.0;
 /// How far a branch lies from the middle.
-const FORK: f32 = 23.0;
+const FORK: f32 = 17.0;
 /// Room for IN and OUT.
 const END: f32 = 36.0;
 
@@ -83,7 +84,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, side: Rect) {
     match t {
         Topology::FeedbackLoop => {
             let [a, c] = [boxes[0].left_center(), boxes[2].right_center()];
-            let low = y + BOX.y / 2.0 + 14.0;
+            let low = y + BOX.y / 2.0 + 10.0;
             let [from, to] = [c.x + GAP * 0.3, a.x - GAP * 0.3];
             let path = vec![pos2(from, y), pos2(from, low), pos2(to, low), pos2(to, y)];
             ui.painter().add(Shape::line(path, line));
@@ -105,17 +106,15 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, side: Rect) {
         slot(ui, cx, st, r, s);
     }
 
-    let head = Rect::from_center_size(
-        pos2(side.center().x, y - 13.0),
-        vec2(side.width(), metrics::BUTTON_H),
-    );
-    row(ui, head, 28.0, |ui| {
-        choice(ui, &cx.set, &p.topology, "ROUTE");
+    row(ui, side, 28.0, |ui| {
+        choice(ui, &cx.set, &p.topology, "ROUTE", Type::VALUE_SM);
         if t == Topology::FeedbackLoop {
             stepper(ui, &cx.set, &p.feedback, &UNIT, "FEEDBACK");
         }
     });
-    prose(ui, pos2(side.left(), y + 18.0), meaning(t), cx.skin.ink_3());
+    if ui.rect_contains_pointer(side) {
+        st.info = meaning(t);
+    }
 }
 
 /// A slot: a click shows it, its lamp switches it.
@@ -150,6 +149,8 @@ fn slot(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, s: usize) {
     if switch.clicked() {
         gesture(&cx.set, &cx.params.slots[s].on, !on);
     }
+    let to = Dest::slot(s, Target::On);
+    target(ui, cx, st, lamp, to);
     if on {
         ui.painter().circle_filled(led, 4.0, skin.accent);
     } else {

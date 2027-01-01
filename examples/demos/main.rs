@@ -1,5 +1,5 @@
 //! Render the sound demos: phrases made here, played dry and then through the plugin. Next to
-//! each demo with a patch of its own goes the patch, for LOAD on the SETUP page.
+//! each demo with a patch of its own goes the patch, for LOAD FILE in the list of presets.
 //!
 //! `cargo run --release --example demos -- <directory> [part of a name]`
 

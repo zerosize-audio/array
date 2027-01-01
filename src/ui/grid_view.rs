@@ -5,7 +5,7 @@ use nice_plug::prelude::Param;
 use zerosize_ui::{Button, Stepper, Type, metrics};
 
 use super::State;
-use super::control::{Cx, TINY, label, prose, row, rule, stepper, tint};
+use super::control::{Cx, TINY, label, prose, row, rule, setting, tint};
 use crate::dsp::CELLS;
 use crate::dsp::scene::Scene;
 use crate::params::{GLIDE, MORPH, gesture};
@@ -168,26 +168,40 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     }
     let right = at.with_min_x(left.right() + 48.0);
     let line = |i: usize| {
-        let y = right.top() + 74.0 * i as f32;
-        Rect::from_min_size(pos2(right.left(), y), vec2(right.width(), 30.0))
+        let y = right.top() + 32.0 * i as f32;
+        Rect::from_min_size(pos2(right.left(), y), vec2(right.width(), 32.0))
     };
-    let about = |ui: &Ui, i: usize, text: &str| {
-        let at = line(i).left_bottom() + vec2(0.0, 10.0);
-        prose(ui, at, text, cx.skin.ink_3());
-    };
-    row(ui, line(0), 0.0, |ui| {
-        stepper(ui, &cx.set, &cx.params.morph, &MORPH, "MORPH TIME");
+    let p = cx.params;
+    setting(ui, cx, line(0), 132.0, &p.morph, &MORPH, "MORPH");
+    setting(ui, cx, line(1), 132.0, &p.glide, &GLIDE, "CROSSFADE");
+    let at = line(2).left_center();
+    let ink = cx.skin.ink_2();
+    label(
+        ui,
+        at,
+        Align2::LEFT_CENTER,
+        "NOTES FROM",
+        Type::CAPTION,
+        ink,
+    );
+    row(ui, line(2).with_min_x(at.x + 128.0), 0.0, |ui| {
+        octave(ui, cx);
     });
-    about(ui, 0, "Between cells with the same route and engines.");
-    row(ui, line(1), 0.0, |ui| {
-        stepper(ui, &cx.set, &cx.params.glide, &GLIDE, "CROSSFADE TIME");
-    });
-    about(ui, 1, "Between cells that are built differently.");
-    row(ui, line(2), 0.0, |ui| octave(ui, cx));
-    about(ui, 2, "Sixteen MIDI notes from here up go to the cells.");
-    let y = line(3).top() + 6.0;
+    for (i, text) in [
+        "How long it takes between cells with the same route and engines.",
+        "How long it takes between cells that are built differently.",
+        "Sixteen MIDI notes from here up go to the cells.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if ui.rect_contains_pointer(line(i)) {
+            st.info = text;
+        }
+    }
+    let y = line(3).top() + 16.0;
     rule(ui, cx, right.x_range(), y);
-    capture(ui, cx, st, right.with_min_y(y + 28.0));
+    capture(ui, cx, st, right.with_min_y(y + 24.0));
 }
 
 fn octave(ui: &mut Ui, cx: &Cx) {
@@ -195,7 +209,6 @@ fn octave(ui: &mut Ui, cx: &Cx) {
     let mut octave = p.value();
     let text = |v: i32| p.normalized_value_to_string(p.preview_normalized(v), true);
     let stepper = Stepper::new(&mut octave, 0..=9)
-        .caption("NOTES FROM")
         .format(&text)
         .style(Type::VALUE_SM)
         .list(10);

@@ -1,28 +1,33 @@
 //! The pad: every cursor of a slot on a plane, over a picture of what its engine does.
 //!
-//! X runs to the right and Y up. Z is the size of a cursor's halo and turns with the wheel.
-//! With Y/Z swapped, the plane shows Z and the wheel turns Y; the stored values keep their
-//! meaning.
+//! X runs to the right and Y up. Z is the size of a cursor's halo and turns with the wheel. The
+//! name on the upright axis chooses which of the two stands there: with them swapped, the plane
+//! shows Z and the wheel turns Y; the stored values keep their meaning.
 
 use egui::{
     Align2, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
-use zerosize_ui::{Button, Capsule, Stepper, Type, metrics};
+use zerosize_ui::{Button, Capsule, Icon, PopupList, Stepper, Type, metrics};
 
 use super::State;
 use super::analyzer;
-use super::control::{Cx, TINY, Typed, clipped, is_locked, label, row, target, tint};
-use super::scales::{ROOTS, SCALES, Spread, Tones, distribute, scatter};
+use super::control::{
+    Cx, Pressed, TINY, Typed, clipped, fader, frame_if_hot, label, moved, row, slide, target, tint,
+    wants_typing,
+};
+use super::scales::{ROOTS, SCALES, Spread, Tones, distribute};
 use crate::dsp::cursor::{Point, SlotBank};
 use crate::dsp::engines::{Frame, chisel};
 use crate::dsp::mod_dag::{Dest, Target};
-use crate::dsp::spec::{Engine, KNOBS, Map, Source, knob};
+use crate::dsp::spec::{Engine, Map, Source, knob};
 
-/// Radius of a cursor's ring, and how near counts as on it.
-const RING: f32 = 9.0;
+/// Radius of a cursor, and how near counts as on it.
+const DOT: f32 = 6.0;
 const GRAB: f32 = 13.0;
-/// The strip of axis labels under the plane.
-const AXES_H: f32 = 28.0;
+/// The values along the lower edge of the plane.
+const FOOT_H: f32 = 28.0;
+/// The values of the cursors under the plane.
+const STRIP_H: f32 = 42.0;
 /// Seconds in which a cursor on the rubber band covers most of the way.
 const ELASTIC: f32 = 0.7;
 /// One notch of the wheel, on Z.
@@ -47,6 +52,9 @@ pub struct Pad {
     selected: u32,
     slot: usize,
     drag: Option<Drag>,
+    /// Where the cursors were when a slider under the plane was taken hold of.
+    held: Option<SlotBank>,
+    pressed: Pressed<SlotBank>,
     /// When a click last added a cursor, so that its double-click does not remove it again.
     added: f64,
     /// Where LORIS partials were, newest last.
@@ -109,114 +117,80 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     let engine = cx.engine(s);
     let tones = Tones::new(&cx.patch.scale, cx.patch.root, cx.now.chord);
     let top = at.with_max_y(at.top() + metrics::BUTTON_H);
-    tools(ui, cx, st, top);
-    let bottom = at.with_min_y(at.bottom() - metrics::BUTTON_H);
-    distributors(ui, cx, st, bottom, engine, &tones);
+    tools(ui, cx, st, top, engine, &tones);
+    let strip = at.with_min_y(at.bottom() - STRIP_H);
     let canvas = Rect::from_min_max(
         pos2(at.left(), top.bottom() + 8.0),
-        pos2(at.right(), bottom.top() - 8.0),
+        pos2(at.right(), strip.top() - 14.0),
     );
     plane(ui, cx, st, canvas, engine, &tones);
+    values(ui, cx, st, strip, engine, &tones);
 }
 
-/// What the cursors snap to, and which way round the plane is.
-fn tools(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
-    let s = st.slot;
+/// What the cursors snap to, and ways to place them all at once.
+fn tools(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, tones: &Tones) {
+    const WAYS: [(&str, Spread); 3] = [
+        ("EVENLY", Spread::Even),
+        ("HARMONICS", Spread::Harmonic),
+        ("CHORD", Spread::Chord),
+    ];
     let shared = &cx.params.shared;
-    row(ui, at, 28.0, |ui| {
-        let now = SCALES.iter().position(|q| q.name == cx.patch.scale);
-        let mut scale = now.unwrap_or(0) as i32;
-        let name = |i: i32| SCALES[i as usize].name.to_owned();
-        let quant = Stepper::new(&mut scale, 0..=SCALES.len() as i32 - 1)
-            .caption("SNAP TO")
-            .format(&name)
-            .style(Type::VALUE_SM)
-            .list(SCALES.len());
-        if ui.add(quant).changed() {
-            shared.edit(|p| name(scale).clone_into(&mut p.scale));
-        }
-        let mut root = i32::from(cx.patch.root);
-        let note = |i: i32| ROOTS[i as usize].to_owned();
-        let stepper = Stepper::new(&mut root, 0..=11)
-            .caption("ROOT")
-            .format(&note)
-            .style(Type::VALUE_SM)
-            .wrap(true)
-            .list(12);
-        if ui.add(stepper).changed() {
-            shared.edit(|p| p.root = root as u8);
-        }
-    });
-    let mut swap = cx.patch.swap[s];
-    let w = Capsule::width_for(ui, "SWAP Y/Z");
-    let place = at.with_min_x(at.right() - w);
-    row(ui, place, 0.0, |ui| {
-        let resp = ui.add(Capsule::new(&mut swap, "SWAP Y/Z"));
-        if resp.hovered() {
-            st.info = "Shows the third axis up the side, and turns the second with the wheel.";
-        }
-        if resp.changed() {
-            shared.edit(|p| p.swap[s] = swap);
-        }
-    });
-}
-
-/// Ways to place all the cursors at once.
-fn distributors(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, tones: &Tones) {
-    let s = st.slot;
-    let shared = &cx.params.shared;
-    row(ui, at, metrics::SPACE_2, |ui| {
-        for (name, how, about) in [
-            (
-                "EVEN",
-                Spread::Even,
-                "Places the cursors at even distances along X.",
-            ),
-            (
-                "HARMONIC",
-                Spread::Harmonic,
-                "Places the cursors on the overtones of the lowest one.",
-            ),
-            (
-                "CHORD",
-                Spread::Chord,
-                "Places the cursors on the notes of the scale, or of the chord that is played.",
-            ),
-        ] {
-            let resp = ui.add(Button::new(name));
-            if resp.hovered() {
-                st.info = about;
+    let is_pitch = engine.x_is_pitch();
+    if is_pitch {
+        row(ui, at, 28.0, |ui| {
+            let now = SCALES.iter().position(|q| q.name == cx.patch.scale);
+            let mut scale = now.unwrap_or(0) as i32;
+            let name = |i: i32| SCALES[i as usize].name.to_owned();
+            let quant = Stepper::new(&mut scale, 0..=SCALES.len() as i32 - 1)
+                .caption("SNAP TO")
+                .format(&name)
+                .style(Type::VALUE_SM)
+                .list(SCALES.len());
+            if ui.add(quant).changed() {
+                shared.edit(|p| name(scale).clone_into(&mut p.scale));
             }
-            if resp.clicked() {
-                shared.edit(|p| distribute(&mut p.banks[s], engine, how, tones));
+            // Nothing and all twelve notes have no root, and a played chord brings its own.
+            if matches!(SCALES[scale as usize].name, "OFF" | "CHROM" | "MIDI") {
+                return;
             }
-        }
-        ui.add_space(metrics::SPACE_2);
-        let random = ui.add(Button::new("RANDOM"));
-        if random.hovered() {
-            st.info =
-                "Moves every cursor and every knob that is not locked, as far as the slider says.";
-        }
-        if random.clicked() {
-            let amount = st.amount;
-            let rng = &mut st.rng;
-            shared.edit(|p| scatter(&mut p.banks[s], engine, amount, tones, rng));
-            let knobs = (0..engine.knobs().len().min(KNOBS)).map(|k| Target::Knob(k as u8));
-            for t in knobs.chain([Target::Spread, Target::Mix]) {
-                let to = Dest::slot(s, t);
-                if !is_locked(cx, to) {
-                    let v = cx.value(to);
-                    // A silent slot is no surprise worth having.
-                    let low = if t == Target::Mix { 0.4 } else { 0.0 };
-                    let there = low + (1.0 - low) * st.rng.unit();
-                    cx.write(to, v + (there - v) * amount);
-                }
+            let mut root = i32::from(cx.patch.root);
+            let note = |i: i32| ROOTS[i as usize].to_owned();
+            let stepper = Stepper::new(&mut root, 0..=11)
+                .caption("ROOT")
+                .format(&note)
+                .style(Type::VALUE_SM)
+                .wrap(true)
+                .list(12);
+            if ui.add(stepper).changed() {
+                shared.edit(|p| p.root = root as u8);
             }
+        });
+    }
+    let place = Rect::from_center_size(at.center(), vec2(at.width(), 28.0));
+    let place = place.with_min_x(at.right() - 100.0);
+    let id = egui::Id::unique("array-arrange");
+    let is_open = PopupList::is_open(ui.ctx(), id);
+    let button = Button::new("ARRANGE").height(28.0).width(100.0);
+    let resp = ui.put(place, button.active(is_open));
+    if resp.hovered() {
+        st.info = "Places all the cursors along X, from the lowest one up.";
+    }
+    if resp.clicked() {
+        PopupList::set_open(ui.ctx(), id, !is_open);
+    }
+    if PopupList::is_open(ui.ctx(), id) {
+        let names = WAYS.map(|(name, _)| name);
+        // Where X is no pitch there are no chords.
+        let names = if is_pitch { &names[..] } else { &names[..2] };
+        let list = PopupList::new(id, names).show(ui, resp.rect);
+        if let Some(i) = list.picked {
+            let s = st.slot;
+            shared.edit(|p| distribute(&mut p.banks[s], engine, WAYS[i].1, tones));
         }
-        ui.add_space(metrics::SPACE_3);
-        ui.add(zerosize_ui::AmountSlider::new(&mut st.amount).track(38.0));
-        st.amount = st.amount.max(0.1);
-    });
+        if list.close {
+            PopupList::set_open(ui.ctx(), id, false);
+        }
+    }
 }
 
 fn plane(ui: &mut Ui, cx: &Cx, st: &mut State, canvas: Rect, engine: Engine, tones: &Tones) {
@@ -225,9 +199,9 @@ fn plane(ui: &mut Ui, cx: &Cx, st: &mut State, canvas: Rect, engine: Engine, ton
     let bank = cx.patch.banks[s];
     let n = bank.active_count.min(engine.max_cursors());
     let swap = cx.patch.swap[s];
-    let field = canvas.with_max_y(canvas.bottom() - AXES_H);
-    // A margin, so a cursor at an edge can still be grabbed.
-    let plane = Plane(field.shrink(14.0));
+    let field = canvas;
+    // A margin, so a cursor at an edge can still be grabbed, and room for the values of X.
+    let plane = Plane(field.shrink(14.0).with_max_y(field.bottom() - FOOT_H));
 
     let resp = ui.interact(canvas, ui.scope_id().with("pad"), Sense::click_and_drag());
     ui.painter().rect(
@@ -245,19 +219,13 @@ fn plane(ui: &mut Ui, cx: &Cx, st: &mut State, canvas: Rect, engine: Engine, ton
         StrokeKind::Inside,
     );
     let clip = ui.painter().with_clip_rect(field.shrink(1.0));
-    for i in 0..=20 {
-        // The top row is the scale's.
-        for j in 0..10 {
-            clip.circle_filled(plane.at(i as f32 / 20.0, j as f32 / 10.0), 0.8, skin.grid());
-        }
-    }
     if matches!(engine, Engine::Chisel | Engine::Loris) {
         // What there is to carve from or to follow.
         let heard = st.analyzer.input(cx.params.rings());
         spectrum(&clip, cx, plane, engine.axes()[0].map, heard);
     }
     backdrop(&clip, cx, &mut st.pad.trails, plane, engine, s);
-    scale(&clip, cx, plane, field, engine);
+    lines(&clip, cx, plane, field, engine, swap);
 
     let base: Vec<Pos2> = (0..n)
         .map(|i| {
@@ -273,18 +241,11 @@ fn plane(ui: &mut Ui, cx: &Cx, st: &mut State, canvas: Rect, engine: Engine, ton
         tones,
     };
     drag(ui, cx, st, &resp, &hits);
-    let full = engine.max_cursors();
-    label(
-        ui,
-        field.right_bottom() + vec2(-14.0, -26.0),
-        Align2::RIGHT_CENTER,
-        &format!("{n} of {full}"),
-        TINY,
-        skin.ink_3(),
-    );
+    let mut near = None;
     if let Some(over) = resp.hover_pos().filter(|p| field.contains(*p)) {
-        st.info = if hits.hit(over).is_some() {
-            "Drag to move: Shift is fine, Alt keeps one axis, Ctrl or Cmd pulls on a rubber band. The wheel turns the third axis. Double-click removes."
+        near = hits.hit(over);
+        st.info = if near.is_some() {
+            "Drag to move: Shift is fine, Alt keeps one axis, Ctrl or Cmd pulls on a rubber band. The wheel turns the halo. Double-click removes."
         } else {
             "Click to add a cursor. Drag to select several."
         };
@@ -292,13 +253,14 @@ fn plane(ui: &mut Ui, cx: &Cx, st: &mut State, canvas: Rect, engine: Engine, ton
         turn(ui, cx, st, &hits, over);
     }
 
-    // Under all the rings, so that no cursor hides behind the glow of another.
+    // Under all the cursors, so that no cursor hides behind the glow of another.
     for i in 0..n {
         aura(&clip, cx, plane, s, i, n);
     }
     for (i, at) in base.iter().enumerate() {
         let on = st.pad.selected >> i & 1 == 1;
-        cursor(&clip, cx, plane, s, i, on);
+        let one = on && st.pad.single().is_some();
+        cursor(&clip, cx, plane, s, i, on, one || near == Some(i));
         let near = Rect::from_center_size(*at, Vec2::splat(2.0 * GRAB));
         let over = || {
             ui.input(|i| i.pointer.latest_pos())
@@ -314,7 +276,7 @@ fn plane(ui: &mut Ui, cx: &Cx, st: &mut State, canvas: Rect, engine: Engine, ton
         }
     }
     pull(&clip, cx, st, &resp, &base);
-    axes(ui, cx, st, canvas.with_min_y(field.bottom()), engine, swap);
+    upright(ui, cx, st, field, engine, swap);
 }
 
 /// The rubber band or the box that is being drawn.
@@ -376,36 +338,37 @@ fn aura(p: &egui::Painter, cx: &Cx, plane: Plane, s: usize, i: usize, n: usize) 
             p.circle_filled(there, r, color);
         }
     }
-    let halo = RING + 3.0 + 24.0 * live.z;
-    p.circle_stroke(there, halo, Stroke::new(1.0_f32, cx.skin.grid()));
+    let halo = DOT + 4.0 + 24.0 * live.z;
+    p.circle_filled(there, halo, tint(cx.skin.ink, 12));
 }
 
-/// Cursor `i` of slot `s`: a numbered ring where it was put, joined to a dot where modulation
-/// has it.
-fn cursor(p: &egui::Painter, cx: &Cx, plane: Plane, s: usize, i: usize, on: bool) {
+/// Cursor `i` of slot `s`: a dot where it was put, joined to a small one where modulation has it.
+fn cursor(p: &egui::Painter, cx: &Cx, plane: Plane, s: usize, i: usize, on: bool, named: bool) {
     let skin = cx.skin;
     let (own, live) = points(cx, s, i);
     let (at, there) = (plane.at(own.x, own.y), plane.at(live.x, live.y));
+    let color = if on { skin.accent } else { skin.ink };
     if there.distance(at) > 2.0 {
         p.line_segment([at, there], Stroke::new(1.0_f32, skin.ink_3()));
+        p.circle_filled(there, 3.0, skin.accent);
     }
-    p.circle_filled(there, 3.5, skin.accent);
-    let (color, width) = if on {
-        (skin.accent, 2.0_f32)
-    } else {
-        (skin.ink, 1.2)
-    };
-    p.circle_filled(at, RING, skin.well());
-    p.circle_stroke(at, RING, Stroke::new(width, color));
-    let number = (i + 1).to_string();
-    let style = Type {
-        tracking: 0.0,
-        ..TINY
-    };
-    zerosize_ui::paint_tracked(p, at, Align2::CENTER_CENTER, &number, style, color);
+    // A seam, so that two that overlap stay two.
+    p.circle(at, DOT, color, Stroke::new(1.0_f32, skin.ground));
+    if on {
+        p.circle_stroke(at, DOT + 3.5, Stroke::new(1.2_f32, color));
+    }
+    if named {
+        let text = (i + 1).to_string();
+        let style = Type {
+            tracking: 0.0,
+            ..TINY
+        };
+        let place = at + vec2(12.0, -12.0);
+        zerosize_ui::paint_tracked(p, place, Align2::LEFT_CENTER, &text, style, color);
+    }
     if live.flag && cx.engine(s) == Engine::Grain {
-        // Frozen: a box around the ring.
-        let r = Rect::from_center_size(at, Vec2::splat(RING * 2.0 + 8.0));
+        // Frozen: a box around the dot.
+        let r = Rect::from_center_size(at, Vec2::splat(DOT * 2.0 + 10.0));
         let line = Stroke::new(1.0_f32, skin.accent);
         p.rect_stroke(r, 0.0, line, StrokeKind::Inside);
     }
@@ -415,14 +378,14 @@ fn cursor(p: &egui::Painter, cx: &Cx, plane: Plane, s: usize, i: usize, on: bool
 struct Hits<'a> {
     plane: Plane,
     field: Rect,
-    /// The rings.
+    /// The cursors.
     base: &'a [Pos2],
     engine: Engine,
     tones: &'a Tones,
 }
 
 impl Hits<'_> {
-    /// The cursor at `p`, the nearest where rings overlap.
+    /// The cursor at `p`, the nearest where they overlap.
     fn hit(&self, p: Pos2) -> Option<usize> {
         let distance = |i: &usize| self.base[*i].distance(p);
         (0..self.base.len())
@@ -617,82 +580,256 @@ fn notches(ui: &Ui) -> f32 {
     })
 }
 
-/// The names, ranges and values of the axes. Each is a place to type and to drop on.
-fn axes(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, swap: bool) {
-    let s = st.slot;
-    ui.painter()
-        .hline(at.x_range(), at.top(), Stroke::new(1.0_f32, cx.skin.line()));
-    let several = cx.patch.banks[s].active_count > 1;
-    let lane = st.pad.single().filter(|_| several);
+/// The name of the axis that runs up: a click chooses between the two that may.
+fn upright(ui: &mut Ui, cx: &Cx, st: &mut State, field: Rect, engine: Engine, swap: bool) {
+    let names = [engine.axes()[1].name, engine.axes()[2].name];
     let style = Type::VALUE_SM.sized(12.0);
-    let mut cells = vec![Target::X, Target::Y, Target::Z];
-    if swap {
-        cells.swap(1, 2);
+    let name = names[usize::from(swap)];
+    let w = zerosize_ui::tracked_width(ui.painter(), style, name);
+    let r = Rect::from_min_size(field.min + vec2(8.0, 8.0), vec2(w + 32.0, 24.0));
+    let resp = ui.interact(r, ui.scope_id().with("upright"), Sense::click());
+    let ink = if resp.hovered() {
+        cx.skin.ink
+    } else {
+        cx.skin.ink_2()
+    };
+    let p = ui.painter();
+    p.rect_filled(r, CornerRadius::same(metrics::RADIUS_MD), cx.skin.well());
+    let left = r.left_center() + vec2(8.0, 0.0);
+    label(ui, left, Align2::LEFT_CENTER, name, style, ink);
+    Icon::Down.paint_sized(ui.painter(), r.right_center() - vec2(10.0, 0.0), ink, 7.0);
+    if resp.hovered() {
+        st.info =
+            "Which of the two runs up the plane. The other is the halo, and turns with the wheel.";
     }
-    if engine == Engine::Grain {
-        cells.push(Target::Flag);
+    let id = egui::Id::unique("array-upright");
+    if resp.clicked() {
+        PopupList::set_open(ui.ctx(), id, !PopupList::is_open(ui.ctx(), id));
     }
-    let w = at.width() / cells.len() as f32;
-    for (k, t) in cells.into_iter().enumerate() {
-        let r = Rect::from_min_size(
-            pos2(at.left() + w * k as f32, at.top()),
-            vec2(w, at.height()),
-        );
+    if PopupList::is_open(ui.ctx(), id) {
+        let list = PopupList::new(id, &names)
+            .current(Some(usize::from(swap)))
+            .show(ui, r);
+        if let Some(i) = list.picked {
+            let s = st.slot;
+            cx.params.shared.edit(|p| p.swap[s] = i == 1);
+        }
+        if list.close {
+            PopupList::set_open(ui.ctx(), id, false);
+        }
+    }
+    let at = field.right_bottom() + vec2(-10.0, -13.0);
+    let name = engine.axes()[0].name;
+    let w = zerosize_ui::tracked_width(ui.painter(), style, name);
+    let under = Rect::from_min_max(at - vec2(w + 6.0, 9.0), at + vec2(6.0, 9.0));
+    ui.painter().rect_filled(under, 0.0, cx.skin.well());
+    label(ui, at, Align2::RIGHT_CENTER, name, style, cx.skin.ink_2());
+}
+
+/// What the sliders under the plane belong to, and out of how many.
+fn who(engine: Engine, n: usize, bits: u32, lane: Option<u8>) -> (String, String) {
+    let count = bits.count_ones() as usize;
+    let who = match lane {
+        Some(i) => format!("CURSOR {}", i + 1),
+        None if n == 1 => "CURSOR".to_owned(),
+        None if count < n => format!("{count} CURSORS"),
+        None => "ALL".to_owned(),
+    };
+    // Of those there are, or of those there may be.
+    let of = if count < n { n } else { engine.max_cursors() };
+    (
+        who,
+        if count < n {
+            format!("of {of}")
+        } else {
+            format!("{n} of {of}")
+        },
+    )
+}
+
+/// The selected cursors, or all of them, and a slider for each of their values.
+fn values(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, tones: &Tones) {
+    const NAME_W: f32 = 92.0;
+    const GAP: f32 = 24.0;
+    let s = st.slot;
+    let bank = cx.patch.banks[s];
+    let n = bank.active_count.min(engine.max_cursors());
+    let all = u32::MAX >> (32 - n.clamp(1, 32));
+    let bits = match st.pad.selected & all {
+        0 => all,
+        some => some,
+    };
+    let lane = st.pad.single().filter(|_| n > 1);
+    let (who, more) = who(engine, n, bits, lane);
+    let (up, down) = (at.top() + 8.0, at.top() + 29.0);
+    let style = Type::VALUE_SM.sized(12.0);
+    let left = at.left();
+    label(
+        ui,
+        pos2(left, up),
+        Align2::LEFT_CENTER,
+        &who,
+        style,
+        cx.skin.ink,
+    );
+    label(
+        ui,
+        pos2(left, down),
+        Align2::LEFT_CENTER,
+        &more,
+        TINY,
+        cx.skin.ink_3(),
+    );
+
+    let has_flag = engine == Engine::Grain;
+    let right = if has_flag {
+        at.right() - Capsule::width_for(ui, "FREEZE") - GAP
+    } else {
+        at.right()
+    };
+    let w = (right - left - NAME_W - 2.0 * GAP) / 3.0;
+    for (k, t) in [Target::X, Target::Y, Target::Z].into_iter().enumerate() {
+        let x = left + NAME_W + (w + GAP) * k as f32;
+        let r = Rect::from_min_size(pos2(x, at.top()), vec2(w, at.height()));
         let to = Dest::Slot {
             slot: s as u8,
             target: t,
             lane,
         };
-        let resp = ui.interact(r, ui.scope_id().with(("axis", k)), Sense::click());
-        let letter = ["X", "Y", "Z", ""][k];
-        let text = match cx.spec(to) {
-            // One cursor's value, or what the axis spans.
-            Some(spec) if lane.is_some() || !several => {
-                format!("{} {}", spec.name, spec.map.text(cx.value(to)))
-            }
-            Some(spec) => format!("{} {}", spec.name, span(spec.map)),
-            None => "FREEZE".to_owned(),
+        let track = Rect::from_center_size(pos2(r.center().x, down), vec2(w, 20.0));
+        let spec = &engine.axes()[k];
+        let name = ui.interact(r, ui.scope_id().with(("value", k)), Sense::click());
+        let mut v = if n > 1 && lane.is_none() {
+            group(ui, cx, st, track, to, bits, tones)
+        } else {
+            fader(ui, cx, st, track, 0.0, to);
+            cx.value(to)
         };
-        let x = r.left() + 12.0;
-        label(
-            ui,
-            pos2(x, r.center().y),
-            Align2::LEFT_CENTER,
-            letter,
-            style,
-            cx.skin.ink_3(),
-        );
-        let color = if st.focus == to {
+        v = v.clamp(0.0, 1.0);
+        if name.clicked() {
+            st.focus = to;
+        }
+        if name.double_clicked() {
+            st.typed = Typed::open(cx, to, track);
+        }
+        if ui.rect_contains_pointer(r) && st.carry.is_none() {
+            st.info = if lane.is_some() || n == 1 {
+                "Double-click types a value or a formula."
+            } else {
+                "Moves them together, and keeps their distances. Double-click gives all of them one value or a formula."
+            };
+        }
+        let ink = if st.focus == to {
             cx.skin.accent
-        } else if resp.hovered() {
-            cx.skin.ink
         } else {
             cx.skin.ink_2()
         };
-        let indent = if k == 3 { 0.0 } else { 16.0 };
-        clipped(
-            ui,
-            pos2(x + indent, r.center().y),
-            w - indent - 18.0,
-            &text,
-            style,
-            color,
-        );
-        if resp.hovered() {
-            st.info = if t == Target::Flag {
-                "Right-click a cursor to freeze it. Drop a source here to freeze them with it."
-            } else {
-                "Click to see what moves it, double-click to type a value or a formula."
-            };
-        }
-        if resp.double_clicked() {
-            st.typed = Typed::open(cx, to, r);
-        }
-        if resp.clicked() {
-            st.focus = to;
-        }
-        target(ui, cx, st, r.shrink(2.0), to);
+        clipped(ui, pos2(x, up), w - 70.0, spec.name, style, ink);
+        let value = spec.map.text(v);
+        let end = pos2(r.right(), up);
+        label(ui, end, Align2::RIGHT_CENTER, &value, style, cx.skin.ink);
+        frame_if_hot(ui, cx, st, r.expand(6.0), to);
+        target(ui, cx, st, r.expand(6.0), to);
     }
+    if has_flag {
+        freeze(ui, cx, st, at.with_min_x(right + GAP), bits, n, lane);
+    }
+}
+
+/// Whether the chosen heads of GRAIN are held.
+fn freeze(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, bits: u32, n: usize, lane: Option<u8>) {
+    let s = st.slot;
+    let flags = cx.patch.banks[s].flag;
+    let chosen = |i: &usize| bits >> i & 1 == 1;
+    let mut frozen = (0..n).filter(chosen).all(|i| flags[i]);
+    let resp = row(ui, at, 0.0, |ui| {
+        ui.add(Capsule::new(&mut frozen, "FREEZE"))
+    });
+    if resp.hovered() {
+        st.info = "Holds what these cursors play. Right-click freezes one on the plane.";
+    }
+    if resp.changed() {
+        cx.params.shared.edit(|p| {
+            for i in (0..n).filter(chosen) {
+                p.banks[s].flag[i] = frozen;
+            }
+        });
+    }
+    let to = Dest::Slot {
+        slot: s as u8,
+        target: Target::Flag,
+        lane,
+    };
+    target(ui, cx, st, resp.rect, to);
+}
+
+/// One slider for several cursors, at the middle of them. It moves them all by as much, as far as
+/// the first one gets. Returns where the middle is.
+fn group(
+    ui: &mut Ui,
+    cx: &Cx,
+    st: &mut State,
+    track: Rect,
+    to: Dest,
+    bits: u32,
+    tones: &Tones,
+) -> f32 {
+    let Dest::Slot { target: t, .. } = to else {
+        return 0.0;
+    };
+    let s = st.slot;
+    let engine = cx.engine(s);
+    let now = cx.patch.banks[s];
+    let chosen = (0..now.active_count).filter(|i| bits >> i & 1 == 1);
+    let axis = |bank: &SlotBank, i: usize| match t {
+        Target::X => bank.x[i],
+        Target::Y => bank.y[i],
+        _ => bank.z[i],
+    };
+    let middle = |bank: &SlotBank| {
+        chosen.clone().map(|i| axis(bank, i)).sum::<f32>() / chosen.clone().count().max(1) as f32
+    };
+    let Some(spec) = cx.spec(to) else { return 0.0 };
+    let mut v = middle(&now);
+    let (resp, typing) = wants_typing(ui, |ui| slide(ui, cx, track, 0.0, &mut v, spec, to));
+    if resp.drag_started() {
+        st.pad.held = Some(now);
+    }
+    let before = st.pad.pressed.before(ui, &resp, to, now);
+    if let Some(before) = before.filter(|_| typing) {
+        cx.params.shared.edit(|p| p.banks[s] = before);
+        st.typed = Typed::with(cx, to, track, middle(&before));
+        st.focus = to;
+        return middle(&before);
+    }
+    if typing || resp.drag_started() || resp.clicked() || resp.changed() {
+        st.focus = to;
+    }
+    if resp.changed() {
+        // From where they were, or snapping would add up.
+        let from = st.pad.held.unwrap_or(now);
+        let (low, high) = chosen.clone().fold((1.0_f32, 0.0_f32), |(low, high), i| {
+            let v = axis(&from, i);
+            (low.min(v), high.max(v))
+        });
+        let by = (v - middle(&from)).clamp(-low, 1.0 - high);
+        cx.params.shared.edit(|p| {
+            for i in chosen.clone() {
+                let mut q = from.point(i);
+                match t {
+                    Target::X => q.x = tones.snap_x(engine, q.x + by),
+                    Target::Y => q.y += by,
+                    _ => q.z += by,
+                }
+                p.banks[s].place(i, q);
+            }
+        });
+    }
+    if resp.drag_stopped() {
+        st.pad.held = None;
+    }
+    moved(ui, cx, track, to);
+    v
 }
 
 fn backdrop(
@@ -730,12 +867,6 @@ fn response(p: &egui::Painter, cx: &Cx, plane: Plane, f: &Frame) {
             )
         })
         .collect();
-    let zero = plane.at(0.0, 24.0 / 42.0).y;
-    p.hline(
-        plane.0.x_range(),
-        zero,
-        Stroke::new(1.0_f32, cx.skin.line()),
-    );
     let floor = plane.0.bottom();
     p.add(under(&line, floor, tint(cx.skin.accent, 9)));
     p.add(Shape::line(line, Stroke::new(1.5_f32, cx.skin.ink_2())));
@@ -767,35 +898,66 @@ fn spectrum(p: &egui::Painter, cx: &Cx, plane: Plane, map: Map, heard: &[f32]) {
     p.add(under(&line, plane.0.bottom(), tint(cx.skin.ink, 5)));
 }
 
-/// Round values of the X axis along the upper edge.
-fn scale(p: &egui::Painter, cx: &Cx, plane: Plane, field: Rect, engine: Engine) {
-    let marks: &[f32] = match engine {
-        Engine::Chisel | Engine::Loris => &[50.0, 100.0, 200.0, 500.0, 1e3, 2e3, 5e3, 10e3],
-        Engine::Reson => &[5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1e3, 2e3],
-        Engine::Grain => &[0.05, 0.2, 0.5, 1.0, 2.0, 3.0, 5.0, 7.0],
-        Engine::Tape => &[0.003, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0],
-        Engine::Space => &[10.0, 20.0, 30.0, 40.0],
-    };
-    let map = engine.axes()[0].map;
+/// Round values of `axis`, which runs along X or up.
+fn marks(engine: Engine, axis: usize) -> &'static [f32] {
+    const HZ: &[f32] = &[50.0, 100.0, 200.0, 500.0, 1e3, 2e3, 5e3, 10e3];
+    const PERCENT: &[f32] = &[25.0, 50.0, 75.0];
+    /// -24, -12, -6, 0 and +6 dB.
+    const GAIN: &[f32] = &[0.063_1, 0.251_2, 0.501_2, 1.0, 1.995_3];
+    match (engine, axis) {
+        (Engine::Chisel | Engine::Loris, 0) | (Engine::Tape, 1) => HZ,
+        (Engine::Reson, 0) => &[5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1e3, 2e3],
+        (Engine::Grain, 0) => &[0.05, 0.2, 0.5, 1.0, 2.0, 3.0, 5.0],
+        (Engine::Tape, 0) => &[0.003, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0],
+        (Engine::Space, 0) => &[10.0, 20.0, 30.0, 40.0],
+        (Engine::Chisel, 1) => &[-48.0, -24.0, -12.0, 0.0, 12.0, 24.0, 48.0],
+        (Engine::Reson, 1) => &[0.03, 0.1, 0.3, 1.0, 3.0, 10.0],
+        (Engine::Loris, 1) => PERCENT,
+        (Engine::Grain, 1) => &[-36.0, -24.0, -12.0, 0.0, 12.0, 24.0, 36.0],
+        (Engine::Space, 1) => &[-50.0, 0.0, 50.0],
+        _ => GAIN,
+    }
+}
+
+/// The grid: lines at round values, which stand along the left and the lower edge.
+fn lines(p: &egui::Painter, cx: &Cx, plane: Plane, field: Rect, engine: Engine, swap: bool) {
+    /// Between an edge and the values along it.
+    const EDGE: f32 = 13.0;
     let style = Type {
         tracking: 0.0,
         ..TINY
     };
-    for v in marks {
+    let (ink, line) = (cx.skin.ink_3(), Stroke::new(1.0_f32, cx.skin.line()));
+    // The names of the axes stand in two corners.
+    let name_w = zerosize_ui::tracked_width(p, Type::VALUE_SM.sized(12.0), engine.axes()[0].name);
+    let end = field.right() - name_w - 44.0;
+    let name = |map: Map, n: f32| {
+        // A hair up, so that 1 kHz is not 999.99 Hz.
+        round(&map.text(n + 1e-5))
+    };
+    let map = engine.axes()[0].map;
+    for v in marks(engine, 0) {
         let n = map.norm(*v);
         let x = plane.at(n, 0.0).x;
-        let edge = field.top() + 1.0;
-        let tick = Stroke::new(1.0_f32, cx.skin.ink_3());
-        p.vline(x, edge..=edge + 4.0, tick);
-        zerosize_ui::paint_tracked(
-            p,
-            pos2(x, edge + 12.0),
-            Align2::CENTER_CENTER,
-            // A hair up, so that 1 kHz is not 999.99 Hz.
-            &round(&map.text(n + 1e-5)),
-            style,
-            cx.skin.ink_3(),
-        );
+        p.vline(x, field.y_range(), line);
+        if x < end {
+            let at = pos2(x + 4.0, field.bottom() - EDGE);
+            zerosize_ui::paint_tracked(p, at, Align2::LEFT_CENTER, &name(map, n), style, ink);
+        }
+    }
+    let up = if swap { 2 } else { 1 };
+    let map = engine.axes()[up].map;
+    for v in marks(engine, up) {
+        let n = map.norm(*v);
+        let y = plane.at(0.0, n).y;
+        if n <= 0.0 || n >= 1.0 {
+            continue;
+        }
+        p.hline(field.x_range(), y, line);
+        if y > field.top() + 46.0 && y < field.bottom() - 30.0 {
+            let at = pos2(field.left() + 10.0, y - 8.0);
+            zerosize_ui::paint_tracked(p, at, Align2::LEFT_CENTER, &name(map, n), style, ink);
+        }
     }
 }
 
@@ -808,17 +970,6 @@ fn round(text: &str) -> String {
         number
     };
     format!("{number} {unit}").trim_end().to_owned()
-}
-
-/// What `map` spans, with the unit once where both ends have the same.
-fn span(map: Map) -> String {
-    let [from, to] = [0.0, 1.0].map(|n| round(&map.text(n)));
-    let unit = |t: &str| t.split_once(' ').map(|(_, u)| u.to_owned());
-    let from = match from.split_once(' ') {
-        Some((number, u)) if unit(&to).as_deref() == Some(u) => number.to_owned(),
-        _ => from,
-    };
-    format!("{from}..{to}")
 }
 
 /// RESON: the overtones of every string, as bright as it rings.
@@ -969,14 +1120,20 @@ mod tests {
     }
 
     #[test]
-    fn an_axis_names_its_ends_shortly() {
-        let ends = |e: Engine| e.axes().map(|a| span(a.map));
-        assert_eq!(
-            ends(Engine::Chisel),
-            ["20 Hz..20 kHz", "-60..60 st", "-inf..+18 dB"]
-        );
-        assert_eq!(ends(Engine::Grain)[1], "STALL..+48 st");
+    fn the_grid_has_round_values_within_every_axis() {
+        for e in Engine::ALL {
+            for (axis, spec) in e.axes().iter().enumerate() {
+                for v in marks(e, axis) {
+                    let back = spec.map.value(spec.map.norm(*v));
+                    assert!(
+                        (back - v).abs() < 0.02 * v.abs() + 1e-3,
+                        "{e:?} {axis} {v} {back}"
+                    );
+                }
+            }
+        }
         assert_eq!(round("10 ms"), "10 ms");
+        assert_eq!(round("2.00 kHz"), "2 kHz");
     }
 
     #[test]

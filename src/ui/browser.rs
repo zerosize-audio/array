@@ -1,5 +1,5 @@
 //! The preset in the header, and the lists to choose another from: the banks, and beside them the
-//! presets of one bank.
+//! presets of one bank. Under the banks stand the ways to a file and back.
 
 use egui::{Align2, Color32, Key, Rect, Response, Sense, Ui, vec2};
 use zerosize_ui::text::ellipsize;
@@ -7,10 +7,14 @@ use zerosize_ui::{Icon, PopupList, Type, metrics};
 
 use super::State;
 use super::control::{Cx, label};
+use super::files;
 use crate::presets::{BANKS, FACTORY, Factory};
 
 const ARROW_W: f32 = 24.0;
 const NAME_W: f32 = 140.0;
+/// What stands under the banks.
+const SAVE: &str = "SAVE FILE...";
+const LOAD: &str = "LOAD FILE...";
 /// Between the two lists.
 const GAP: f32 = 4.0;
 
@@ -86,21 +90,32 @@ fn chooser(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         };
     }
     if let Some(bank) = st.bank {
-        st.bank = lists(ui, cx, at, bank);
+        st.bank = lists(ui, cx, st, at, bank);
     }
 }
 
 /// The banks, and beside them the presets of `bank`. Returns the bank to show from now on, or
 /// `None` once a preset is picked or the lists are left.
-fn lists(ui: &mut Ui, cx: &Cx, at: Rect, bank: usize) -> Option<usize> {
+fn lists(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, bank: usize) -> Option<usize> {
     let is_escaped = ui.input(|i| i.key_pressed(Key::Escape));
     let id = ui.scope_id().with("preset-lists");
     let playing = cx.patch.name.as_str();
 
-    let names = BANKS.map(|b| b.name);
+    let mut names = BANKS.map(|b| b.name).to_vec();
+    names.extend([SAVE, LOAD]);
     let banks = PopupList::new(id.with("banks"), &names)
         .current(Some(bank))
         .show(ui, at);
+    if let Some(i) = banks.picked.filter(|i| *i >= BANKS.len()) {
+        if st.job.is_none() {
+            st.job = Some(if names[i] == SAVE {
+                files::save_preset(cx.params.preset())
+            } else {
+                files::load_preset()
+            });
+        }
+        return None;
+    }
     let shown = banks.picked.unwrap_or(bank);
 
     let presets = BANKS[shown].presets;

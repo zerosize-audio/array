@@ -7,10 +7,10 @@ use zerosize_ui::{Type, metrics};
 use super::State;
 use super::control::{Cx, TINY, label, tint};
 use super::pad_2d::under;
+use super::sources::bar;
 use crate::dsp::Rings;
 use crate::dsp::ring::SharedRing;
 use crate::dsp::stft::{Fft, hann};
-use crate::params::SLOT_NAMES;
 
 const SIZE: usize = 4096;
 const POINTS: usize = 256;
@@ -161,12 +161,12 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     levels(ui, cx, at.with_min_y(plot.bottom() + 28.0));
 }
 
-/// The three levels with their meters, the latency, and how each slot runs.
+/// The three levels with their meters.
 fn levels(ui: &Ui, cx: &Cx, at: Rect) {
     let skin = cx.skin;
-    let w = at.width() / 7.0;
+    let w = at.width() / 3.0;
     let mut i = 0;
-    let mut cell = |name: &str, value: &str, level: Option<f32>, over: bool| {
+    let mut cell = |name: &str, value: &str, v: f32, over: bool| {
         let x = at.left() + w * i as f32;
         i += 1;
         for (y, text, style, color) in [
@@ -181,12 +181,7 @@ fn levels(ui: &Ui, cx: &Cx, at: Rect) {
             let at = pos2(x, at.top() + y);
             label(ui, at, Align2::LEFT_CENTER, text, style, color);
         }
-        if let Some(v) = level {
-            let track = Rect::from_min_size(pos2(x, at.top() + 50.0), vec2(w - 40.0, 2.0));
-            ui.painter().rect_filled(track, 0.0, skin.line());
-            let lit = track.with_max_x(track.left() + track.width() * v);
-            ui.painter().rect_filled(lit, 0.0, skin.ink_2());
-        }
+        bar(ui, cx, pos2(x, at.top() + 52.0), x + w - 40.0, v);
     };
     for (name, v) in ["IN", "SIDECHAIN", "OUT"].into_iter().zip(cx.now.levels) {
         let db = 20.0 * v.max(1e-6).log10();
@@ -197,16 +192,6 @@ fn levels(ui: &Ui, cx: &Cx, at: Rect) {
         };
         // The last 60 dB.
         let level = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
-        cell(name, &text, Some(level), db > 0.0);
-    }
-    let samples = cx.params.latency();
-    cell("LATENCY", &format!("{samples} smp"), None, false);
-    for (name, view) in SLOT_NAMES.into_iter().zip(&cx.now.slots) {
-        let path = match (view.on, view.spectral) {
-            (false, _) => "OFF",
-            (_, true) => "SPECTRAL",
-            _ => "DIRECT",
-        };
-        cell(&format!("SLOT {name}"), path, None, false);
+        cell(name, &text, level, db > 0.0);
     }
 }

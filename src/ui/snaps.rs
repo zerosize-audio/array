@@ -12,49 +12,42 @@ use crate::dsp::spec::LatencyRegime;
 const SNAPS: usize = 4;
 const CELL: egui::Vec2 = vec2(34.0, 24.0);
 const GAP: f32 = 6.0;
-const TRACK_H: f32 = 16.0;
+const TRACK_H: f32 = 14.0;
 
 pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State) {
     let w = (CELL.x + GAP) * SNAPS as f32 - GAP;
-    let (r, _) = ui.allocate_exact_size(vec2(w, CELL.y + TRACK_H + 2.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(CELL.max(vec2(w, 0.0)), Sense::hover());
     for i in 0..SNAPS {
         let min = r.min + vec2((CELL.x + GAP) * i as f32, 0.0);
         grid_view::cell(ui, cx, st, Rect::from_min_size(min, CELL), i, false);
     }
-    morph(ui, cx, st, r.with_min_y(r.bottom() - TRACK_H));
+    // Between one and nothing there is nothing to morph.
+    if cx.patch.grid[..SNAPS].iter().flatten().count() > 1 {
+        let min = r.left_bottom() + vec2(0.0, 2.0);
+        morph(ui, cx, st, Rect::from_min_size(min, vec2(w, TRACK_H)));
+    }
 }
 
 /// The slider under the cells: at the middle of one it is that scene, between two both.
 fn morph(ui: &Ui, cx: &Cx, st: &mut State, at: Rect) {
     let grid = &cx.patch.grid;
     let full: Vec<usize> = (0..SNAPS).filter(|i| grid[*i].is_some()).collect();
-    let can = full.len() > 1;
-    let sense = if can {
-        Sense::click_and_drag()
-    } else {
-        Sense::hover()
-    };
-    let resp = ui.interact(at, ui.scope_id().with("morph"), sense);
+    let id = ui.scope_id().with("morph");
+    let resp = ui.interact(at, id, Sense::click_and_drag());
     if resp.hovered() || resp.dragged() {
-        st.info = if can {
-            "Drag to morph by hand from one snapshot to the next."
-        } else {
-            "Store two snapshots to morph between them here: click an empty number."
-        };
+        st.info = "Drag to morph by hand from one snapshot to the next.";
     }
     let track = at.shrink2(vec2(CELL.x / 2.0, 0.0));
     let y = at.center().y;
     let skin = cx.skin;
     let p = ui.painter();
-    let ink = if can { skin.line_hi() } else { skin.line() };
-    p.hline(track.x_range(), y, Stroke::new(1.0_f32, ink));
+    p.hline(track.x_range(), y, Stroke::new(2.0_f32, skin.line_hi()));
     let place = |i: f32| egui::lerp(track.x_range(), i / (SNAPS - 1) as f32);
     for i in &full {
         let ink = Stroke::new(1.0_f32, skin.ink_3());
         p.vline(place(*i as f32), y - 3.0..=y + 3.0, ink);
     }
-    if can
-        && (resp.dragged() || resp.clicked())
+    if (resp.dragged() || resp.clicked())
         && let Some(to) = resp.interact_pointer_pos()
     {
         let v = egui::remap_clamp(to.x, track.x_range(), 0.0..=(SNAPS - 1) as f32);
@@ -72,7 +65,7 @@ fn morph(ui: &Ui, cx: &Cx, st: &mut State, at: Rect) {
             adopt(cx, st, &between(a, b, t));
         }
     }
-    let Some(v) = st.morph.filter(|_| can) else {
+    let Some(v) = st.morph else {
         return;
     };
     let ink = if resp.dragged() || resp.hovered() {
@@ -80,7 +73,8 @@ fn morph(ui: &Ui, cx: &Cx, st: &mut State, at: Rect) {
     } else {
         skin.ink
     };
-    p.circle_filled(egui::pos2(place(v), y), 5.0, ink);
+    let thumb = Rect::from_center_size(egui::pos2(place(v), y), vec2(14.0, 6.0));
+    p.rect_filled(thumb, 3.0, ink);
 }
 
 /// The scene `t` of the way from `a` to `b`. Scenes that are built differently change over in

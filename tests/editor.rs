@@ -5,14 +5,14 @@ mod headless;
 
 use array::dsp::mod_dag::{Dest, Origin, Target};
 use array::dsp::spec::Engine;
-use array::params::gesture;
+use array::params::{MORPH, gesture};
 use array::presets::{BANKS, FACTORY, find};
 use array::ui::{DESIGN, SKIN, View};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use headless::Rig;
 
-/// The plane of the pad: the canvas without the axis strip and the margin.
-const PLANE: Rect = Rect::from_min_max(pos2(54.0, 252.0), pos2(626.0, 578.0));
+/// The plane of the pad: the canvas without its margin and the values of X.
+const PLANE: Rect = Rect::from_min_max(pos2(54.0, 214.0), pos2(706.0, 584.0));
 
 struct Desk {
     rig: Rig,
@@ -142,24 +142,35 @@ impl Desk {
         )
     }
 
-    /// The centre of a knob of the 2x5 grid.
+    /// The slider of knob `i`, in an engine whose first ones are no choices.
     fn knob(i: usize) -> Pos2 {
-        pos2(
-            680.0 + 112.0 * (i % 5) as f32 + 56.0,
-            248.0 + 128.0 * (i / 5) as f32 + 44.0,
-        )
+        pos2(1000.0, 312.0 + 28.0 * i as f32)
     }
 }
 
-/// The chips of two sources, and the RANDOM button.
-const FLUX: Pos2 = pos2(964.0, 716.0);
-const AGITATE_2: Pos2 = pos2(626.0, 716.0);
-const RANDOM: Pos2 = pos2(400.0, 646.0);
-const UNDO: Pos2 = pos2(977.0, 30.0);
+/// The slider of SPREAD.
+const SPREAD: Pos2 = pos2(1000.0, 272.0);
+/// The handles of two sources, the curve of one, and some buttons.
+const FLUX: Pos2 = pos2(959.0, 760.0);
+const AGITATE_2: Pos2 = pos2(351.0, 760.0);
+const AGITATE_2_CURVE: Pos2 = pos2(460.0, 760.0);
+const RANDOM: Pos2 = pos2(1078.0, 174.0);
+/// In the last column of the list that it opens.
+const HOST_LANE: Pos2 = pos2(1202.0, 606.0);
+const ADD_SOURCE: Pos2 = pos2(1174.0, 534.0);
+const UNDO: Pos2 = pos2(1114.0, 30.0);
 
-/// The middle of a snapshot in the header; 32 further down is the slider.
+/// The middle of a snapshot in the header, and how far down the slider is.
 fn snap(i: usize) -> Pos2 {
-    pos2(422.0 + 40.0 * i as f32, 21.0)
+    pos2(422.0 + 40.0 * i as f32, 30.0)
+}
+const SNAP_SLIDER: f32 = 21.0;
+
+/// The slider of an axis under the pad, `t` of the way along.
+fn axis(k: usize, t: f32) -> Pos2 {
+    // 92 for the name of the cursor, and 24 between two.
+    let w = (680.0 - 92.0 - 48.0) / 3.0;
+    pos2(40.0 + 92.0 + (w + 24.0) * k as f32 + w * t, 655.0)
 }
 
 /// Where the first cursor of INIT is.
@@ -175,7 +186,7 @@ fn clicks_add_and_double_clicks_remove_cursors() {
     assert_eq!(d.count(), start + 1);
     let [x, y, _] = d.cursor(start);
     assert!(
-        (x - 40.0 / 572.0).abs() < 0.01 && (y - (1.0 - 30.0 / PLANE.height())).abs() < 0.01,
+        (x - 40.0 / PLANE.width()).abs() < 0.01 && (y - (1.0 - 30.0 / PLANE.height())).abs() < 0.01,
         "{x} {y}"
     );
     d.double_click(d.place(start));
@@ -200,19 +211,22 @@ fn drags_move_a_cursor_finely_or_along_one_axis() {
     d.preset("TAPE CHOIR");
     let from = d.place(0);
     let [x, y, z] = d.cursor(0);
-    d.drag(from, from + vec2(57.2, -0.1 * PLANE.height()));
+    d.drag(
+        from,
+        from + vec2(0.1 * PLANE.width(), -0.1 * PLANE.height()),
+    );
     let [x1, y1, z1] = d.cursor(0);
     assert!((x1 - x - 0.1).abs() < 0.01 && (y1 - y - 0.1).abs() < 0.01 && z1 == z);
 
     d.modifiers = Modifiers::SHIFT;
     let from = d.place(0);
-    d.drag(from, from + vec2(57.2, 0.0));
+    d.drag(from, from + vec2(0.1 * PLANE.width(), 0.0));
     let [x2, ..] = d.cursor(0);
     assert!((x2 - x1 - 0.01).abs() < 0.002, "{}", x2 - x1);
 
     d.modifiers = Modifiers::ALT;
     let from = d.place(0);
-    d.drag(from, from + vec2(57.2, 20.0));
+    d.drag(from, from + vec2(0.1 * PLANE.width(), 20.0));
     let [x3, y3, _] = d.cursor(0);
     assert!((x3 - x2 - 0.1).abs() < 0.01 && y3 == y1);
 }
@@ -225,7 +239,7 @@ fn a_box_selects_cursors_that_move_and_turn_together() {
     let before: Vec<_> = (0..n).map(|i| d.cursor(i)).collect();
     d.drag(PLANE.min + vec2(2.0, 2.0), PLANE.max - vec2(2.0, 2.0));
     let from = d.place(0);
-    d.drag(from, from + vec2(28.6, 0.0));
+    d.drag(from, from + vec2(0.05 * PLANE.width(), 0.0));
     d.frame(vec![Event::PointerMoved(d.place(0))]);
     d.frame(vec![Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
@@ -396,7 +410,7 @@ fn a_slider_morphs_between_snapshots() {
     let end = d.cursor(0)[0];
     d.click(snap(1));
     d.wait();
-    let down = vec2(0.0, 27.0);
+    let down = vec2(0.0, SNAP_SLIDER);
     d.drag(snap(0) + down, (snap(0) + down).lerp(snap(1) + down, 0.5));
     let mid = d.cursor(0)[0];
     assert!(
@@ -425,17 +439,116 @@ fn a_cursor_on_the_rubber_band_comes_after_the_pointer() {
 
 #[test]
 fn a_source_connects_by_clicks_alone() {
+    // Its handle, or its page and CONNECT TO; then the control.
+    for by_page in [false, true] {
+        let mut d = Desk::new();
+        if by_page {
+            d.click(AGITATE_2_CURVE);
+            d.wait();
+            d.click(pos2(1174.0, 462.0));
+        } else {
+            d.click(AGITATE_2);
+        }
+        d.wait();
+        d.click(Desk::knob(1));
+        d.frame(vec![]);
+        let c = d.rig.params.shared.read(|p| p.mods.connections.clone());
+        assert_eq!(c.len(), 1, "{by_page} {c:?}");
+        assert_eq!((c[0].from, c[0].to), (Origin::Agitate(1), KNOB(1)));
+    }
+}
+
+#[test]
+fn the_list_of_sources_offers_a_formula_and_a_host_lane() {
     let mut d = Desk::new();
-    // Its page, CONNECT TO, and the knob.
-    d.click(AGITATE_2);
-    d.wait();
-    d.click(pos2(490.0, 590.0));
-    d.wait();
-    d.click(Desk::knob(1));
+    d.click(ADD_SOURCE);
     d.frame(vec![]);
-    let c = d.rig.params.shared.read(|p| p.mods.connections.clone());
-    assert_eq!(c.len(), 1, "{c:?}");
-    assert_eq!((c[0].from, c[0].to), (Origin::Agitate(1), KNOB(1)));
+    d.key(Key::Escape);
+    d.frame(vec![]);
+    assert!(d.rig.params.shared.read(|p| p.mods.autos.is_empty()));
+    // Columns of four: twelve sources, eight features, and these two.
+    d.wait();
+    d.click(ADD_SOURCE);
+    d.frame(vec![]);
+    d.click(HOST_LANE);
+    d.frame(vec![]);
+    let autos = d.rig.params.shared.read(|p| p.mods.autos.clone());
+    assert_eq!(autos.into_iter().collect::<Vec<_>>(), [(0, KNOB(0))]);
+}
+
+#[test]
+fn a_slider_moves_all_cursors_or_the_selected_one() {
+    let mut d = Desk::new();
+    d.preset("TAPE CHOIR");
+    let n = d.count();
+    let all = |d: &Desk| (0..n).map(|i| d.cursor(i)).collect::<Vec<_>>();
+    let before = all(&d);
+    let middle = before.iter().map(|c| c[1]).sum::<f32>() / n as f32;
+    d.drag(axis(1, middle), axis(1, middle - 0.1));
+    for (was, is) in before.iter().zip(all(&d)) {
+        assert!((is[1] - was[1] + 0.1).abs() < 0.01, "{was:?} {is:?}");
+        assert_eq!((is[0], is[2]), (was[0], was[2]));
+    }
+    // As far as the first one gets, and no cursor comes nearer to another.
+    d.drag(axis(1, middle - 0.1), axis(1, 0.0));
+    let low = all(&d);
+    let gap = |c: &[[f32; 3]]| c[1][1] - c[0][1];
+    assert!((gap(&low) - gap(&before)).abs() < 1e-4);
+    assert!(low.iter().any(|c| c[1] < 1e-4));
+
+    d.click(d.place(0));
+    d.wait();
+    let before = all(&d);
+    d.click(axis(2, 0.25));
+    let after = all(&d);
+    assert!((after[0][2] - 0.25).abs() < 0.01);
+    assert_eq!(after[1..], before[1..]);
+}
+
+#[test]
+fn a_double_click_to_type_leaves_the_value_alone() {
+    let mut d = Desk::new();
+    d.preset("TAPE CHOIR");
+    let knob = |d: &Desk| d.rig.params.slots[0].knobs[1].value.value();
+    d.rig
+        .gui
+        .param_setter()
+        .set_parameter(&d.rig.params.slots[0].knobs[1].value, 0.1234);
+    let bank = d.rig.params.shared.read(|p| p.banks[0]);
+    for at in [Desk::knob(1), axis(0, 0.9)] {
+        d.double_click(at);
+        d.frame(vec![]);
+        d.key(Key::Escape);
+        d.frame(vec![]);
+    }
+    assert!((knob(&d) - 0.1234).abs() < 1e-6, "{}", knob(&d));
+    assert_eq!(d.rig.params.shared.read(|p| p.banks[0]), bank);
+}
+
+#[test]
+fn the_times_of_the_grid_are_typed() {
+    let mut d = Desk::new();
+    d.click(pos2(743.0, 925.0));
+    d.double_click(pos2(950.0, 100.0));
+    d.enter("3 s");
+    let seconds = MORPH.map.value(d.rig.params.morph.value());
+    assert!((seconds - 3.0).abs() < 0.05, "{seconds}");
+}
+
+#[test]
+fn the_upright_axis_shows_either_value() {
+    let mut d = Desk::new();
+    let swapped = |d: &Desk| d.rig.params.shared.read(|p| p.swap[0]);
+    let name = pos2(75.0, 220.0);
+    for (row, want) in [(1.0, true), (0.0, false)] {
+        d.wait();
+        d.click(name);
+        d.frame(vec![]);
+        d.click(pos2(75.0, 262.0 + 26.0 * row));
+        assert_eq!(swapped(&d), want);
+    }
+    // And that placed no cursor.
+    assert_eq!(d.count(), 1);
 }
 
 /// The tab of the routes between plugins, and its first cell with another plugin.
@@ -449,7 +562,7 @@ fn the_xmod_page_leaves_the_sound_alone() {
     desk.click(XMOD_TAB);
     desk.frame(vec![]);
     desk.click(SOUND_TAB);
-    desk.double_click(Desk::knob(8));
+    desk.double_click(SPREAD);
     desk.enter("30 %");
     let sound = desk.rig.params.sound();
 

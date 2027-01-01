@@ -1,64 +1,124 @@
-//! The slot in view: its engine, a fixed 2x5 grid of knobs, and below them what drives the
+//! The slot in view: its engine, a line for each of its controls, and below them what drives the
 //! control that was touched last.
 
 use egui::{Align2, Rect, Sense, Ui, pos2, vec2};
-use zerosize_ui::{Button, Capsule, PopupList, Stepper, Type, metrics};
+use nice_plug::prelude::Enum;
+use zerosize_ui::{Button, PopupList, Stepper, Type, metrics};
 
 use super::State;
 use super::control::{
-    Cx, DROP_AMOUNT, Typed, can_lock, choice, clipped, cross, is_locked, knob, label, name_of,
-    prose, row, rule, target, toggle_lock, wire,
+    Cx, DROP_AMOUNT, Typed, can_lock, choice, clipped, cross, is_locked, label, name_of, options,
+    param, prose, row, rule, slide, target, toggle_lock, wire,
 };
+use super::scales::{Tones, scatter};
 use crate::dsp::expr_vm::AUTOS;
 use crate::dsp::mod_dag::{Dest, MAX_CONNECTIONS, MODS, Origin, Target};
 use crate::dsp::scene::SlotScene;
-use crate::dsp::spec::{Engine, KNOBS};
-use crate::params::gesture;
+use crate::dsp::spec::{Engine, KNOBS, Map, PERCENT_SPEC, Source, Spec};
+use crate::params::{SLOT_NAMES, gesture};
 
-const ROW: f32 = 128.0;
+/// How far RANDOM goes.
+static AMOUNT: Spec = Spec {
+    name: "AMOUNT",
+    map: PERCENT_SPEC.map,
+    default: 0.5,
+};
+
+const ROW: f32 = 28.0;
 const LINE: f32 = 28.0;
+const NAME_W: f32 = 120.0;
+/// Of what drives the control in focus.
+const DRIVERS_H: f32 = 160.0;
 
 pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     let s = st.slot;
     let p = &cx.params.slots[s];
     let head = at.with_max_y(at.top() + metrics::BUTTON_H);
-    row(ui, head, 28.0, |ui| {
-        if let Some(engine) = choice(ui, &cx.set, &p.engine, "ENGINE") {
+    row(ui, head, 0.0, |ui| {
+        let picked = choice(ui, &cx.set, &p.engine, SLOT_NAMES[s], Type::READOUT);
+        if let Some(engine) = picked {
             start(cx, s, engine);
             st.pad.forget();
             st.focus = Dest::slot(s, Target::Knob(0));
         }
-        choice(ui, &cx.set, &p.source, "HEARS");
     });
-    let mut on = p.on.value();
-    let width = Capsule::width_for(ui, "ON");
-    let place = Rect::from_min_max(pos2(head.right() - width, head.top()), head.max);
-    row(ui, place, 0.0, |ui| {
-        let resp = ui.add(Capsule::new(&mut on, "ON"));
-        if resp.changed() {
-            gesture(&cx.set, &p.on, on);
-        }
-        target(ui, cx, st, resp.rect, Dest::slot(s, Target::On));
-    });
+    let w = 108.0 + 104.0;
+    chance(ui, cx, st, head.with_min_x(head.right() - w));
 
-    let engine = cx.engine(s);
-    let used = engine.knobs().len().min(KNOBS);
-    let w = at.width() / 5.0;
-    let targets = (0..used)
-        .map(|k| (k, Target::Knob(k as u8)))
-        // Always in the same place, whatever the engine.
-        .chain([(8, Target::Spread), (9, Target::Mix)]);
-    let top = head.bottom() + 18.0;
-    for (i, t) in targets {
-        let cell = Rect::from_min_size(
-            pos2(at.left() + w * (i % 5) as f32, top + ROW * (i / 5) as f32),
-            vec2(w, ROW - 12.0),
-        );
-        knob(ui, cx, st, cell, Dest::slot(s, t));
+    // In the order of the sound: what it hears, how much of it, and what the engine does.
+    let line = |y: f32| Rect::from_min_size(pos2(at.left(), y), vec2(at.width(), ROW));
+    let mut y = head.bottom() + 10.0;
+    let hears = line(y);
+    let ink = cx.skin.ink_2();
+    let left = hears.left_center();
+    label(ui, left, Align2::LEFT_CENTER, "HEARS", Type::CAPTION, ink);
+    let now = p.source.value().to_index();
+    let mut i = now;
+    let body = hears.with_min_x(hears.left() + NAME_W);
+    options(ui, body, Source::variants(), &mut i, "hears");
+    if i != now {
+        gesture(&cx.set, &p.source, Source::from_index(i));
     }
-    let y = top + 2.0 * ROW;
+    if ui.rect_contains_pointer(hears) {
+        st.info = "MAIN is the path, SIDE the sidechain, RESAMPLE what CAPTURE on GRID holds.";
+    }
+    y += ROW;
+    for t in [Target::Mix, Target::Spread] {
+        param(ui, cx, st, line(y), NAME_W, Dest::slot(s, t));
+        y += ROW;
+    }
+    y += 12.0;
+    let knobs = &cx.engine(s).knobs()[..cx.engine(s).knobs().len().min(KNOBS)];
+    let is_choice = |k: &usize| matches!(knobs[*k].map, Map::Steps(_));
+    // What is turned, then what is chosen.
+    let turned = (0..knobs.len()).filter(|k| !is_choice(k));
+    for k in turned.chain((0..knobs.len()).filter(is_choice)) {
+        let to = Dest::slot(s, Target::Knob(k as u8));
+        param(ui, cx, st, line(y), NAME_W, to);
+        y += ROW;
+    }
+    let y = at.bottom() - DRIVERS_H;
     rule(ui, cx, at.x_range(), y);
-    drivers(ui, cx, st, at.with_min_y(y + 10.0));
+    drivers(ui, cx, st, at.with_min_y(y + 12.0));
+}
+
+/// RANDOM, and how far it goes.
+fn chance(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
+    row(ui, at, 12.0, |ui| {
+        let resp = ui.add(Button::new("RANDOM").height(LINE).width(100.0));
+        if resp.hovered() {
+            st.info = "Moves the cursors and every control of this slot that is not locked, as far as the slider says.";
+        }
+        if resp.clicked() {
+            randomize(cx, st);
+        }
+        let (r, _) = ui.allocate_exact_size(vec2(100.0, LINE), Sense::hover());
+        let mut v = st.amount;
+        slide(ui, cx, r, 44.0, &mut v, &AMOUNT, "amount");
+        st.amount = v.max(0.1);
+    });
+}
+
+fn randomize(cx: &Cx, st: &mut State) {
+    let s = st.slot;
+    let engine = cx.engine(s);
+    let tones = Tones::new(&cx.patch.scale, cx.patch.root, cx.now.chord);
+    let amount = st.amount;
+    let rng = &mut st.rng;
+    cx.params
+        .shared
+        .edit(|p| scatter(&mut p.banks[s], engine, amount, &tones, rng));
+    let knobs = (0..engine.knobs().len().min(KNOBS)).map(|k| Target::Knob(k as u8));
+    for t in knobs.chain([Target::Spread, Target::Mix]) {
+        let to = Dest::slot(s, t);
+        if !is_locked(cx, to) {
+            let v = cx.value(to);
+            // A silent slot is no surprise worth having.
+            let low = if t == Target::Mix { 0.4 } else { 0.0 };
+            let there = low + (1.0 - low) * st.rng.unit();
+            cx.write(to, v + (there - v) * amount);
+        }
+    }
 }
 
 /// `engine` was chosen for slot `s`: give it its own defaults. The cursors keep their places.
@@ -86,17 +146,17 @@ fn drivers(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     let head = at.with_max_y(at.top() + LINE);
     actions(ui, cx, st, head, to);
 
-    let foot = at.with_min_y(at.bottom() - 24.0);
-    let lines = Rect::from_min_max(pos2(at.left(), head.bottom() + 6.0), foot.right_top());
+    let lines = at.with_min_y(head.bottom() + 6.0);
     let formula = mods.expression(to);
     let wired: Vec<usize> = (0..mods.connections.len())
         .filter(|i| mods.connections[*i].to == to)
         .collect();
-    if wired.is_empty() && formula.is_none() {
+    let auto = mods.auto_of(to);
+    if wired.is_empty() && formula.is_none() && auto.is_none() {
         prose(
             ui,
             lines.left_top() + vec2(0.0, 14.0),
-            "Nothing moves it yet. Add a source, or drag one here from below.",
+            "Nothing moves it. Add a source, or drag one here from below.",
             skin.ink_3(),
         );
     }
@@ -130,6 +190,10 @@ fn drivers(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
                     shared.edit(|p| p.mods.set_expression(to, None));
                 }
             }
+            if let Some(k) = auto {
+                let (r, _) = ui.allocate_exact_size(vec2(lines.width(), LINE), Sense::hover());
+                lane(ui, cx, r, to, k.into());
+            }
             for i in wired {
                 let (r, _) = ui.allocate_exact_size(vec2(lines.width(), LINE), Sense::hover());
                 wire(ui, cx, r, i, &mods.connections[i].from.label());
@@ -137,36 +201,33 @@ fn drivers(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         });
     // What touches the pad or the list itself lands on the control shown.
     target(ui, cx, st, at, to);
-    lane(ui, cx, foot, to);
 }
+
+/// What can be added to a control besides the sources.
+const HOST: &str = "HOST LANE";
+const FORMULA: &str = "FORMULA";
 
 /// The name of `to`, and buttons for what can be done with it.
 fn actions(ui: &mut Ui, cx: &Cx, st: &mut State, head: Rect, to: Dest) {
-    const NAMES: [(&str, f32); 3] = [("ADD SOURCE", 132.0), ("FORMULA", 104.0), ("LOCK", 76.0)];
+    const ADD_W: f32 = 132.0;
+    const LOCK_W: f32 = 76.0;
     let mut x = head.right();
-    let mut button = |ui: &mut Ui, (name, w): (&str, f32), active: bool| {
+    let mut button = |ui: &mut Ui, name: &str, w: f32, active: bool| {
         let r = Rect::from_min_max(pos2(x - w, head.top()), pos2(x, head.bottom()));
         x -= w + 8.0;
-        let button = Button::new(name).height(LINE).width(w).active(active);
-        ui.put(r, button)
+        ui.put(r, Button::new(name).height(LINE).width(w).active(active))
     };
+    let id = egui::Id::unique("array-add-source");
+    let is_open = PopupList::is_open(ui.ctx(), id);
+    let add = button(ui, "ADD SOURCE", ADD_W, is_open);
+    if add.clicked() {
+        PopupList::set_open(ui.ctx(), id, !is_open);
+    }
     if can_lock(to) {
-        let resp = button(ui, NAMES[2], is_locked(cx, to));
+        let resp = button(ui, "LOCK", LOCK_W, is_locked(cx, to));
         if resp.on_hover_text("RANDOM leaves it alone").clicked() {
             toggle_lock(cx, to);
         }
-    }
-    let formula = button(ui, NAMES[1], false);
-    if formula
-        .on_hover_text("Compute it: = 0.5 + m1 * 0.3")
-        .clicked()
-    {
-        st.typed = Typed::formula(cx, to, head);
-    }
-    let id = egui::Id::unique("array-add-source");
-    let add = button(ui, NAMES[0], PopupList::is_open(ui.ctx(), id));
-    if add.clicked() {
-        PopupList::set_open(ui.ctx(), id, !PopupList::is_open(ui.ctx(), id));
     }
     if PopupList::is_open(ui.ctx(), id) {
         let all: Vec<Origin> = [Origin::Control, Origin::Agitate, Origin::Peak]
@@ -175,12 +236,27 @@ fn actions(ui: &mut Ui, cx: &Cx, st: &mut State, head: Rect, to: Dest) {
             .chain(Origin::FEATURES)
             .filter(|from| to.accepts(*from))
             .collect();
-        let names: Vec<String> = all.iter().map(|o| o.label()).collect();
+        let mut names: Vec<String> = all.iter().map(|o| o.label()).collect();
+        names.push(FORMULA.to_owned());
+        let autos = &cx.patch.mods.autos;
+        let free = (0..AUTOS as u8).find(|k| !autos.contains_key(k));
+        if cx.patch.mods.auto_of(to).is_none() && free.is_some() {
+            names.push(HOST.to_owned());
+        }
         let list = PopupList::new(id, &names).rows(MODS).show(ui, add.rect);
-        if let Some(i) = list.picked
-            && !cx.connect(all[i], to, DROP_AMOUNT)
-        {
-            st.say(ui, format!("AT MOST {MAX_CONNECTIONS} CONNECTIONS"));
+        match list.picked.map(|i| (all.get(i), names[i].as_str())) {
+            Some((Some(from), _)) => {
+                if !cx.connect(*from, to, DROP_AMOUNT) {
+                    st.say(ui, format!("AT MOST {MAX_CONNECTIONS} CONNECTIONS"));
+                }
+            }
+            Some((None, FORMULA)) => st.typed = Typed::formula(cx, to, head),
+            Some(_) => cx.params.shared.edit(|p| {
+                if let Some(k) = free {
+                    p.mods.autos.insert(k, to);
+                }
+            }),
+            None => {}
         }
         if list.close {
             PopupList::set_open(ui.ctx(), id, false);
@@ -196,36 +272,25 @@ fn actions(ui: &mut Ui, cx: &Cx, st: &mut State, head: Rect, to: Dest) {
     );
 }
 
-/// The host automation lane of `to`.
-fn lane(ui: &mut Ui, cx: &Cx, at: Rect, to: Dest) {
-    let mut auto = cx.patch.mods.auto_of(to).map_or(0, |k| i32::from(k) + 1);
-    let name = |k: i32| match k {
-        0 => "NONE".to_owned(),
-        k => format!("AUTO {k:02}"),
-    };
-    row(ui, at, 0.0, |ui| {
-        let stepper = Stepper::new(&mut auto, 0..=AUTOS as i32)
-            .caption("HOST LANE")
+/// The lane `k` through which the host sets `to`.
+fn lane(ui: &mut Ui, cx: &Cx, r: Rect, to: Dest, k: i32) {
+    let shared = &cx.params.shared;
+    let mut lane = k;
+    let name = |k: i32| format!("AUTO {:02}", k + 1);
+    row(ui, r, 0.0, |ui| {
+        let stepper = Stepper::new(&mut lane, 0..=AUTOS as i32 - 1)
+            .caption(HOST)
             .format(&name)
             .style(Type::VALUE_SM)
             .list(PopupList::ROWS);
         if ui.add(stepper).changed() {
-            cx.params.shared.edit(|p| {
+            shared.edit(|p| {
                 p.mods.autos.retain(|_, d| *d != to);
-                if auto > 0 {
-                    p.mods.autos.insert(auto as u8 - 1, to);
-                }
+                p.mods.autos.insert(lane as u8, to);
             });
         }
     });
-    if auto > 0 {
-        label(
-            ui,
-            at.right_center(),
-            Align2::RIGHT_CENTER,
-            "The host sets it",
-            Type::BODY.sized(13.0),
-            cx.skin.ink_3(),
-        );
+    if cross(ui, cx, r, "lane") {
+        shared.edit(|p| p.mods.autos.retain(|_, d| *d != to));
     }
 }

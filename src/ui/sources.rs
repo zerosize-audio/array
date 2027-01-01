@@ -1,77 +1,95 @@
-//! What can move a control, along the lower edge of SOUND: the macros with their knobs, and a
-//! chip for every other source. A chip is dragged onto a control, or clicked to set it up.
+//! What can move a control, along the lower edge of SOUND: a line for every source, with a handle
+//! to carry it by and what it gives now.
 
-use egui::{Align2, Rect, Ui, pos2, vec2};
+use egui::{Align2, Pos2, Rect, Sense, Ui, pos2, vec2};
 use zerosize_ui::Type;
 
 use super::State;
-use super::control::{Chip, Cx, chip, knob_small, label};
-use super::modulation::level;
+use super::control::{Cx, fader, handle, label};
+use super::modulation::{about, curve, level};
 use crate::dsp::mod_dag::{Dest, MODS, Origin, control};
 
-const CHIP_H: f32 = 28.0;
-const MACRO_W: f32 = 96.0;
+const LINE: f32 = 28.0;
+/// From one group to the next.
+const GROUP: f32 = 304.0;
+const GROUP_W: f32 = 288.0;
+/// From the handle to what the source gives.
+const NAME_W: f32 = 40.0;
 
 pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
+    for (g, name) in ["MACRO", "AGITATE", "PEAK", "INPUT AND MIDI"]
+        .into_iter()
+        .enumerate()
+    {
+        let place = pos2(at.left() + GROUP * g as f32, at.top() + 8.0);
+        let ink = cx.skin.ink_2();
+        label(ui, place, Align2::LEFT_CENTER, name, Type::SUBLABEL, ink);
+    }
+    let line = |g: usize, i: usize, w: f32| {
+        let min = at.min + vec2(GROUP * g as f32, 22.0 + LINE * i as f32);
+        Rect::from_min_size(min, vec2(w, LINE))
+    };
     for m in 0..MODS {
         let index = m as u8;
-        let cell = Rect::from_min_size(
-            pos2(at.left() + MACRO_W * m as f32, at.top()),
-            vec2(MACRO_W - 12.0, at.height()),
+        let name = (m + 1).to_string();
+        let r = line(0, m, GROUP_W - 24.0);
+        source(
+            ui,
+            cx,
+            st,
+            r.with_max_x(r.left() + NAME_W),
+            Origin::Control(index),
+            &name,
         );
         let to = Dest::Control {
             index,
             param: control::VALUE as u8,
         };
-        knob_small(ui, cx, st, cell, to);
-        let name = cell.with_min_y(cell.bottom() - CHIP_H);
-        source(ui, cx, st, name, Origin::Control(index), None);
+        fader(ui, cx, st, r.with_min_x(r.left() + NAME_W), 52.0, to);
+        for (g, from) in [(1, Origin::Agitate(index)), (2, Origin::Peak(index))] {
+            let r = line(g, m, GROUP_W - 24.0);
+            source(ui, cx, st, r, from, &name);
+            let screen = r.with_min_x(r.left() + NAME_W).shrink2(vec2(0.0, 3.0));
+            curve(ui, cx, st, screen, from, false);
+        }
     }
-
-    let number = |i: usize| (i + 1).to_string();
-    let agitate: Vec<_> = (0..MODS)
-        .map(|i| (Origin::Agitate(i as u8), number(i)))
-        .collect();
-    let peak: Vec<_> = (0..MODS)
-        .map(|i| (Origin::Peak(i as u8), number(i)))
-        .collect();
-    let named = |of: &[Origin]| of.iter().map(|o| (*o, o.label())).collect::<Vec<_>>();
-    let (heard, played) = Origin::FEATURES.split_at(5);
-    let left = at.left() + MACRO_W * MODS as f32 + 36.0;
-    let middle = left + 324.0;
-    let groups = [
-        (left, 0, "AGITATE", agitate, 48.0),
-        (left, 1, "PEAK", peak, 48.0),
-        (middle, 0, "INPUT", named(heard), 72.0),
-        (middle, 1, "MIDI", named(played), 72.0),
-    ];
-    for (x, line, name, chips, w) in groups {
-        let y = at.top() + 22.0 + 52.0 * line as f32;
-        label(
-            ui,
-            pos2(x, y),
-            Align2::LEFT_CENTER,
-            name,
-            Type::SUBLABEL,
-            cx.skin.ink_2(),
-        );
-        let names = if x > left { 66.0 } else { 86.0 };
-        for (i, (from, text)) in chips.into_iter().enumerate() {
-            let min = pos2(x + names + (w + 6.0) * i as f32, y - CHIP_H / 2.0);
-            let r = Rect::from_min_size(min, vec2(w, CHIP_H));
-            source(ui, cx, st, r, from, Some(&text));
+    let w = GROUP_W / 2.0;
+    for (i, from) in Origin::FEATURES.into_iter().enumerate() {
+        let x = if i < MODS { 0.0 } else { w };
+        let r = line(3, i % MODS, w - 16.0).translate(vec2(x, 0.0));
+        source(ui, cx, st, r, from, &from.label());
+        if let Some(v) = level(cx, from) {
+            bar(ui, cx, pos2(r.left() + 80.0, r.center().y), r.right(), v);
         }
     }
 }
 
-fn source(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, from: Origin, text: Option<&str>) {
-    let own = from.label();
-    let look = Chip {
-        text: text.unwrap_or(&own),
-        level: level(cx, from),
-    };
-    if chip(ui, cx, st, r, from, &look) {
+/// A level as a line from `from` to `right`.
+pub fn bar(ui: &Ui, cx: &Cx, from: Pos2, right: f32, v: f32) {
+    let track = Rect::from_min_max(from - vec2(0.0, 1.0), pos2(right, from.y + 1.0));
+    ui.painter().rect_filled(track, 0.0, cx.skin.line_hi());
+    let lit = track.with_max_x(track.left() + track.width() * v.clamp(0.0, 1.0));
+    ui.painter().rect_filled(lit, 0.0, cx.skin.ink);
+}
+
+/// The handle and the name of `from`. A click beside the handle opens its settings.
+fn source(ui: &Ui, cx: &Cx, st: &mut State, r: Rect, from: Origin, name: &str) {
+    let id = ui.scope_id().with(("source", from));
+    let resp = ui.interact(r, id, Sense::click());
+    if resp.hovered() {
+        st.lit = Some(from);
+        st.info = about(from);
+    }
+    if resp.clicked() {
         st.source = from;
         st.tab = super::MODULATION;
     }
+    let ink = if resp.hovered() {
+        cx.skin.ink
+    } else {
+        cx.skin.ink_2()
+    };
+    let at = r.left_center() + vec2(22.0, 0.0);
+    label(ui, at, Align2::LEFT_CENTER, name, Type::VALUE_SM, ink);
+    handle(ui, cx, st, r.left_center() + vec2(7.0, 0.0), from);
 }
