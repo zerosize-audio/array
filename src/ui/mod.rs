@@ -535,12 +535,11 @@ impl NiceEguiApp for App {
                     self.size.asked(now);
                 }
                 if let Some(scale) = grip.settled {
-                    self.size.choose(scale);
+                    self.size.choose(now, scale);
                 } else if self.view.state.zoom != self.size.zoom() {
                     // SETUP changed it.
-                    self.size.choose(self.view.state.zoom);
+                    self.size.choose(now, self.view.state.zoom);
                     window::request_size(ui.ctx(), self.size.wanted());
-                    self.size.asked(now);
                 }
             });
     }
