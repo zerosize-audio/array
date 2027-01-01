@@ -20,6 +20,8 @@ trait Desk: Sized {
     fn point(&self, x: f64, y: f64) -> Outcome;
     /// Let the system work for this long.
     fn run(&self, time: std::time::Duration);
+    /// Allow for a computer without a graphics card, such as those that run the checks.
+    fn without_graphics_card() {}
 }
 
 #[cfg(target_os = "linux")]
@@ -96,11 +98,13 @@ mod desk {
 
 #[cfg(target_os = "macos")]
 mod desk {
+    use std::sync::OnceLock;
     use std::time::Duration;
 
     use clap_sys::ext::gui::{CLAP_WINDOW_API_COCOA, clap_window, clap_window_handle};
     use objc2::rc::Retained;
-    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{MainThreadMarker, MainThreadOnly, sel};
     use objc2_app_kit::{
         NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventMask,
         NSEventModifierFlags, NSEventType, NSWindow, NSWindowStyleMask,
@@ -108,6 +112,30 @@ mod desk {
     use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, ns_string};
 
     use super::{Desk, Outcome};
+
+    type InitFormat =
+        unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *const u32) -> *mut AnyObject;
+    static INIT_FORMAT: OnceLock<InitFormat> = OnceLock::new();
+
+    /// `-[NSOpenGLPixelFormat initWithAttributes:]`, without the demand for a graphics card.
+    unsafe extern "C-unwind" fn init_format(
+        this: *mut AnyObject,
+        name: Sel,
+        wanted: *const u32,
+    ) -> *mut AnyObject {
+        const ACCELERATED: u32 = 73;
+        let mut list = Vec::new();
+        // SAFETY: the list ends with a zero, and the original has the same signature.
+        unsafe {
+            let mut at = wanted;
+            while *at != 0 {
+                list.extend((*at != ACCELERATED).then_some(*at));
+                at = at.add(1);
+            }
+            list.push(0);
+            INIT_FORMAT.get().expect("the original")(this, name, list.as_ptr())
+        }
+    }
 
     pub struct Window {
         app: Retained<NSApplication>,
@@ -139,6 +167,19 @@ mod desk {
             window.setTitle(ns_string!("Array"));
             window.makeKeyAndOrderFront(None);
             Ok(Self { app, window })
+        }
+
+        fn without_graphics_card() {
+            let format = AnyClass::get(c"NSOpenGLPixelFormat").expect("AppKit has it");
+            let init = format
+                .instance_method(sel!(initWithAttributes:))
+                .expect("and its init");
+            // SAFETY: both have the signature of `initWithAttributes:`. No window is open yet.
+            unsafe {
+                INIT_FORMAT
+                    .get_or_init(|| std::mem::transmute::<Imp, InitFormat>(init.implementation()));
+                init.set_implementation(std::mem::transmute::<InitFormat, Imp>(init_format));
+            }
         }
 
         fn handle(&self) -> clap_window {
@@ -207,19 +248,20 @@ fn main() -> Outcome {
     use clap_sys::ext::gui::{CLAP_EXT_GUI, clap_plugin_gui};
     use desk::Window;
 
-    /// The check: when the pointer goes where, and the time in which frames are counted.
+    /// The check: when the pointer goes where, and the seconds in which frames are counted.
     const MOVES: [(f64, (f64, f64)); 2] = [(1.0, (0.955, 0.03)), (1.5, (0.5, 0.885))];
-    const COUNTED: std::ops::Range<f64> = 3.0..5.0;
+    const COUNTED: std::ops::Range<usize> = 3..6;
 
     let word = std::env::args().nth(1);
     let is_check = word.as_deref() == Some("check");
     let seconds = match word {
         Some(s) if !is_check => s.parse()?,
-        _ if is_check => COUNTED.end,
+        _ if is_check => COUNTED.end as f64,
         _ => 60.0,
     };
     if is_check {
         clap::alone();
+        Window::without_graphics_card();
     }
     let p = Instance::new(c"com.zerosize-audio.array", 48_000.0);
     let gui: &clap_plugin_gui = p.extension(CLAP_EXT_GUI).ok_or("no editor")?;
@@ -248,18 +290,27 @@ fn main() -> Outcome {
     let start = Instant::now();
     let mut phase = 0.0_f32;
     let mut moves = MOVES.iter().filter(|_| is_check).peekable();
-    let mut counted = None;
-    for block in 0_u32.. {
-        let at = f64::from(block) * 512.0 / 48_000.0;
-        if at > seconds {
+    // The frames that there were at the start of each second.
+    let mut marks: Vec<u32> = Vec::new();
+    let mut block = 0_u32;
+    loop {
+        let now = start.elapsed().as_secs_f64();
+        if marks.len() <= now as usize {
+            marks.resize(now as usize + 1, FRAMES.load(Ordering::Relaxed));
+        }
+        if now >= seconds {
             break;
         }
-        if let Some((_, (x, y))) = moves.next_if(|(when, _)| *when <= at) {
+        if let Some((_, (x, y))) = moves.next_if(|(when, _)| *when <= now) {
             window.point(*x, *y)?;
         }
-        if at >= COUNTED.start {
-            counted.get_or_insert_with(|| FRAMES.load(Ordering::Relaxed));
+        let at = f64::from(block) * 512.0 / 48_000.0;
+        if at > now {
+            window.run(Duration::from_secs_f64(at - now));
+            continue;
         }
+        // What a slow frame made late is left out, so that the system gets its time.
+        block = (now * 48_000.0 / 512.0) as u32 + 1;
         let hz = [220.0, 330.0, 440.0, 262.0][(at * 3.0) as usize % 4];
         let envelope = (-5.0 * (at * 3.0).fract()).exp() as f32;
         let tone: Vec<f32> = (0..512)
@@ -283,17 +334,19 @@ fn main() -> Outcome {
             // SAFETY: the editor was made above, on this thread.
             unsafe { gui.set_size.expect("set_size")(p.0, w, h) };
         }
-        window.run(Duration::from_secs_f64(at).saturating_sub(start.elapsed()));
     }
     let frames = FRAMES.load(Ordering::Relaxed);
     // SAFETY: the editor was made above.
     unsafe { gui.destroy.expect("destroy")(p.0) };
     println!("closed after {frames} frames");
     if is_check {
-        let rate = f64::from(frames - counted.unwrap_or(frames)) / (COUNTED.end - COUNTED.start);
-        println!("{rate} frames a second with the pointer at rest");
+        let counts: Vec<u32> = marks.windows(2).map(|m| m[1] - m[0]).collect();
+        println!(
+            "frames in each second: {counts:?}, with the pointer at rest from {}",
+            COUNTED.start
+        );
         // Slow machines without a graphics card draw few, but must not stop.
-        if rate < 4.0 {
+        if counts[COUNTED].iter().any(|&n| n < 4) {
             return Err("the editor stopped drawing".into());
         }
     }
