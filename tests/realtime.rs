@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use array::dsp::engines::Stereo;
 use array::dsp::mod_dag::{Connection, Dest, Origin, Target, Trigger};
-use array::dsp::spec::{Engine, LatencyRegime, Topology};
+use array::dsp::spec::{Engine, LatencyRegime, Topology, knob};
 use array::dsp::{Event, Processor, Telemetry};
 use array::params::ArrayParams;
 use array::shared::Shared;
@@ -97,6 +97,10 @@ fn processing_never_allocates() {
                 for (s, slot) in live.scene.slots.iter_mut().enumerate() {
                     slot.engine = Engine::ALL[(s * 2 + shift) % Engine::ALL.len()];
                     slot.knobs = slot.engine.default_knobs();
+                    if slot.engine == Engine::Loris && shift % 2 == 1 {
+                        // The input moves in one piece.
+                        slot.knobs[knob::loris::TIMBRE] = 1.0;
+                    }
                 }
                 if shift == 3 {
                     shared.edit(|p| p.grid[4] = Some(Box::new(live.scene)));
@@ -167,7 +171,7 @@ fn the_parameter_tree_is_fixed_and_its_ids_are_unique() {
         "source_3",
         "knob_1_1",
         "knob_8_3",
-        "knob_11_3",
+        "knob_13_3",
         "slot_mix_1",
         "spread_3",
         "macro_1",
@@ -179,5 +183,5 @@ fn the_parameter_tree_is_fixed_and_its_ids_are_unique() {
     ] {
         assert!(ids.iter().any(|i| i == id), "{id} is missing from {ids:?}");
     }
-    assert_eq!(ids.len(), 9 + 3 * 16 + 4 * 4 + 64);
+    assert_eq!(ids.len(), 9 + 3 * 18 + 4 * 4 + 64);
 }

@@ -92,7 +92,8 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         param(ui, cx, st, line(y), NAME_W, to);
         y += ROW;
     }
-    let y = at.bottom() - DRIVERS_H;
+    // The engine with the most controls leaves less room below them.
+    let y = (at.bottom() - DRIVERS_H).max(y + 12.0);
     rule(ui, cx, at.x_range(), y);
     drivers(ui, cx, st, at.with_min_y(y + 12.0));
 }

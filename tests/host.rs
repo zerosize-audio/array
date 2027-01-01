@@ -86,7 +86,7 @@ fn a_project_with_eight_knobs_gets_the_others_where_they_rest() {
         p.load(&bytes);
     };
     let mut state = saved();
-    let late = ["knob_9_1", "knob_10_2", "knob_11_3"];
+    let late = ["knob_9_1", "knob_10_2", "knob_12_3"];
     for id in late {
         state["params"][id]["f32"] = 0.25.into();
     }
@@ -97,14 +97,14 @@ fn a_project_with_eight_knobs_gets_the_others_where_they_rest() {
     );
     let params = state["params"].as_object_mut().expect("parameters");
     params.retain(|id, _| {
-        !["knob_9_", "knob_10_", "knob_11_"]
+        !["knob_9_", "knob_10_", "knob_11_", "knob_12_", "knob_13_"]
             .iter()
             .any(|k| id.starts_with(k))
     });
     load(&state);
     assert_eq!(
         late.map(|id| saved()["params"][id]["f32"].as_f64()),
-        [Some(0.5), Some(0.0), Some(0.0)]
+        [Some(0.5), Some(0.0), Some(0.5)]
     );
 }
 
@@ -116,9 +116,9 @@ fn the_parameters_are_fixed() {
     // SAFETY: the extension belongs to the living plugin.
     let count = || unsafe { params.count.expect("count")(p.0) };
     let before = count();
-    // The global nine, three slots of sixteen, four macros of four and the lanes; the wrapper
+    // The global nine, three slots of eighteen, four macros of four and the lanes; the wrapper
     // adds Bypass where a plugin has none.
-    assert!((137..=138).contains(&before), "{before}");
+    assert!((143..=144).contains(&before), "{before}");
     play(&p, 5, None);
     assert_eq!(count(), before);
 }

@@ -233,8 +233,10 @@
   <div class="about">
     <p class="lead">Pure tones that your sound opens and closes, or that rebuild it. They are held by up to 16 cursors.</p>
     <p>In <b>GEN</b> you place the tones, one with each cursor, and each gets louder when the input has something near its pitch. That makes a vocoder that sings a chord.</p>
-    <p>In <b>MORPH</b> it finds the strongest tones in the input, up to 128, and rebuilds the sound from them. The cursors share them out: with one cursor you hold the whole sound, with four each holds every fourth tone. The middle of the plane leaves a tone as it was found; away from it, it is moved by up to two octaves.</p>
+    <p>In <b>MORPH</b> it finds the strongest tones in the input, up to 128, and the cursors share them out: with one cursor you hold the whole sound, with four each holds every fourth tone. The middle of the plane leaves a tone as it was found; away from it, it is moved by up to two octaves.</p>
     <p>Three more controls work on those tones: <b>KEEP</b> leaves some of them out, <b>STRETCH</b> pulls them apart, and <b>SMEAR</b> lets them ring on.</p>
+    <p>Two work on the timbre, which is what makes an <i>a</i> or a small body. Set <b>TIMBRE</b> to <b>STAYS</b>, move the cursors, and a voice changes its pitch but keeps its character. <b>FORMANT</b> does the opposite: the character changes and the pitch stays.</p>
+    <p>Breath, consonants and drum hits move along with the nearest tone. That takes <b>SMEAR</b>, <b>SHAPE</b> and <b>MORPH</b> at zero, and <b>PARTIALS</b> at 32 or more. Otherwise LORIS rebuilds the sound from its tones alone, which is rougher.</p>
     <p><b>FREEZE</b>, or a right-click on a cursor, holds its tones as they are. In <b>GEN</b> the cursor goes on singing as loud as it was. Freeze one cursor of four, and a quarter of the sound stands still while the rest plays on.</p>
   </div>
   <div class="toy" data-engine="loris"></div>
@@ -249,10 +251,12 @@
     <tr><th>REACT</th><td>0.0 ms to 500 ms</td><td>How slowly they follow. Long gives pads, 0 gives ring modulation. For <b>GEN</b>.</td></tr>
     <tr><th>SELECT</th><td>0 % to 100 %</td><td>How closely each tone listens to its own pitch. At 0 % all hear everything. For <b>GEN</b>.</td></tr>
     <tr><th>MORPH</th><td>0 % to 100 %</td><td>From the tones of the input to those of the sidechain. For <b>MORPH</b>.</td></tr>
-    <tr><th>PARTIALS</th><td>EACH, 32, 64, 128</td><td>How many tones it finds. 32 rebuild one instrument. Noisy sounds, such as drums, come closer with more. <b>EACH</b> gives every cursor one tone of its own. For <b>MORPH</b>.</td></tr>
+    <tr><th>PARTIALS</th><td>EACH, 32, 64, 128</td><td>How many tones it finds for the cursors to share. When it rebuilds the sound from them, 32 are enough for one instrument, and drums come closer with more. <b>EACH</b> gives every cursor one tone of its own. For <b>MORPH</b>.</td></tr>
     <tr><th>STRETCH</th><td>-100 % to 100 %</td><td>How far the overtones are from the lowest pitch. A few percent sound like a stiff string, more like a bell. At -100 % they all meet on that pitch. For <b>MORPH</b>.</td></tr>
     <tr><th>SMEAR</th><td>0 ms to 4.00 s</td><td>How slowly each tone comes and goes. It rings on at the pitch it had. Short values blur the attack, long ones leave a cloud. For <b>MORPH</b>.</td></tr>
     <tr><th>KEEP</th><td>ALL, ODD, EVEN, LOUD, QUIET</td><td>Which tones you hear. <b>ODD</b> is hollow, <b>EVEN</b> is an octave up. <b>LOUD</b> keeps the strongest, within 20 dB of the top, and <b>QUIET</b> what is under them. For <b>MORPH</b>.</td></tr>
+    <tr><th>FORMANT</th><td>-12.0 st to 12.0 st</td><td>Moves the timbre and leaves the pitch. Up makes a voice smaller, down makes it larger. For <b>MORPH</b>.</td></tr>
+    <tr><th>TIMBRE</th><td>MOVES, STAYS</td><td>What the timbre does when you move the tones. <b>MOVES</b> takes it along, like tape at another speed. <b>STAYS</b> keeps it. For <b>MORPH</b>.</td></tr>
   </table>
 </section>
 

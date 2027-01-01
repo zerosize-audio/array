@@ -71,7 +71,7 @@ const AGITATE_GROUPS: [&str; MODS] = ["AGITATE 1", "AGITATE 2", "AGITATE 3", "AG
 const PEAK_GROUPS: [&str; MODS] = ["PEAK 1", "PEAK 2", "PEAK 3", "PEAK 4"];
 const KNOB_NAMES: [&str; KNOBS] = [
     "KNOB 1", "KNOB 2", "KNOB 3", "KNOB 4", "KNOB 5", "KNOB 6", "KNOB 7", "KNOB 8", "KNOB 9",
-    "KNOB 10", "KNOB 11",
+    "KNOB 10", "KNOB 11", "KNOB 12", "KNOB 13",
 ];
 
 pub(super) fn source(source: Source) -> Share<SourceInfo> {
@@ -199,6 +199,7 @@ dests! {
     AKnob7 "knob_7_1" => slot(0, Target::Knob(6)),
     AKnob9 "knob_9_1" => slot(0, Target::Knob(8)),
     AKnob10 "knob_10_1" => slot(0, Target::Knob(9)),
+    AKnob12 "knob_12_1" => slot(0, Target::Knob(11)),
     AMix "slot_mix_1" => slot(0, Target::Mix),
     ASpread "spread_1" => slot(0, Target::Spread),
     BX "x_2" => slot(1, Target::X),
@@ -213,6 +214,7 @@ dests! {
     BKnob7 "knob_7_2" => slot(1, Target::Knob(6)),
     BKnob9 "knob_9_2" => slot(1, Target::Knob(8)),
     BKnob10 "knob_10_2" => slot(1, Target::Knob(9)),
+    BKnob12 "knob_12_2" => slot(1, Target::Knob(11)),
     BMix "slot_mix_2" => slot(1, Target::Mix),
     BSpread "spread_2" => slot(1, Target::Spread),
     CX "x_3" => slot(2, Target::X),
@@ -227,6 +229,7 @@ dests! {
     CKnob7 "knob_7_3" => slot(2, Target::Knob(6)),
     CKnob9 "knob_9_3" => slot(2, Target::Knob(8)),
     CKnob10 "knob_10_3" => slot(2, Target::Knob(9)),
+    CKnob12 "knob_12_3" => slot(2, Target::Knob(11)),
     CMix "slot_mix_3" => slot(2, Target::Mix),
     CSpread "spread_3" => slot(2, Target::Spread),
 
@@ -311,16 +314,19 @@ dests! {
     ASource "source_1" => Place::Kept(CHOICE),
     AKnob8 "knob_8_1" => Place::Kept(CHOICE),
     AKnob11 "knob_11_1" => Place::Kept(CHOICE),
+    AKnob13 "knob_13_1" => Place::Kept(CHOICE),
     BEngine "engine_2" => Place::Kept(CHOICE),
     BOn "on_2" => Place::Kept(SWITCH),
     BSource "source_2" => Place::Kept(CHOICE),
     BKnob8 "knob_8_2" => Place::Kept(CHOICE),
     BKnob11 "knob_11_2" => Place::Kept(CHOICE),
+    BKnob13 "knob_13_2" => Place::Kept(CHOICE),
     CEngine "engine_3" => Place::Kept(CHOICE),
     COn "on_3" => Place::Kept(SWITCH),
     CSource "source_3" => Place::Kept(CHOICE),
     CKnob8 "knob_8_3" => Place::Kept(CHOICE),
     CKnob11 "knob_11_3" => Place::Kept(CHOICE),
+    CKnob13 "knob_13_3" => Place::Kept(CHOICE),
     Auto "auto" => Place::Kept(LANES),
     PatchCursors "patch.cursors" => Place::Kept(CHOICE),
     PatchFreeze "patch.freeze" => Place::Kept(SWITCH),

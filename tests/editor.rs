@@ -685,7 +685,7 @@ fn loris_shows_what_its_mode_uses() {
     let mut d = Desk::new();
     d.preset("PARTIAL DRIFT");
     let value = |d: &Desk, k: usize| d.rig.params.slots[0].knobs[k].value.value();
-    // Four are turned, then MODE, PARTIALS and KEEP chosen. The first choice is EACH.
+    // Five are turned, then MODE, PARTIALS and the others chosen. The first choice is EACH.
     d.click(Desk::knob(1));
     assert!(value(&d, loris::MORPH) > 0.2);
     let set = |d: &mut Desk, v: f32| {
@@ -694,7 +694,7 @@ fn loris_shows_what_its_mode_uses() {
         d.frame(vec![]);
     };
     set(&mut d, 1.0);
-    let first = pos2(892.0, Desk::knob(5).y);
+    let first = pos2(892.0, Desk::knob(6).y);
     d.click(first);
     assert_eq!(value(&d, loris::PARTIALS), 0.0);
 
