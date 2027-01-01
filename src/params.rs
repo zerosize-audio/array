@@ -391,7 +391,6 @@ impl ArrayParams {
         let own = self.shared.read(|p| Patch {
             scale: p.scale.clone(),
             root: p.root,
-            zoom: p.zoom,
             has_station: p.has_station,
             is_light: p.is_light,
             ..Patch::default()

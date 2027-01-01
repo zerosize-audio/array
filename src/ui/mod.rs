@@ -13,6 +13,7 @@ mod pad_2d;
 mod route;
 pub mod scales;
 mod setup;
+mod size;
 mod slot_panel;
 mod snaps;
 mod sources;
@@ -20,7 +21,7 @@ pub mod station;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{Align2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use nice_plug::context::gui::GuiContext;
@@ -44,6 +45,7 @@ use files::{Done, Job};
 use history::History;
 use modulation::Traces;
 use pad_2d::Pad;
+use size::Size;
 use station::Shot;
 
 /// Cards a little lighter than a blue-black ground, controls in near-white, and blue for what is
@@ -141,6 +143,8 @@ struct State {
     own_recalls: Vec<f64>,
     recalls: u32,
     loads: u32,
+    /// The size of the window, which SETUP changes. 1 is that of the design.
+    zoom: f32,
 }
 
 impl Default for State {
@@ -176,6 +180,7 @@ impl Default for State {
             own_recalls: Vec::new(),
             recalls: 0,
             loads: 0,
+            zoom: 1.0,
         }
     }
 }
@@ -295,7 +300,7 @@ impl View {
             }
             GRID => grid_view::show(ui, &cx, st, page),
             ANALYZER => analyzer::show(ui, &cx, st, page),
-            _ => setup::show(ui, &cx, page.shrink2(vec2(16.0, 8.0))),
+            _ => setup::show(ui, &cx, st, page.shrink2(vec2(16.0, 8.0))),
         }
         info(ui, &cx, st, at(40.0, 842.0, 1200.0, 24.0));
         child(ui, bar).add(TabBar::new(&mut st.tab, &TABS).spread(Spread::Edges));
@@ -481,8 +486,9 @@ pub struct App {
     station: Station,
     gui: Option<GuiContext>,
     repaint: RepaintNotifier,
-    /// The first frame of a window asks for the size of the project.
+    /// The first frame of a window asks for the size that the user chose last.
     opening: bool,
+    size: Size,
 }
 
 impl NiceEguiApp for App {
@@ -496,6 +502,7 @@ impl NiceEguiApp for App {
         self.station.reset();
         self.gui = Some(gui);
         self.opening = true;
+        self.size.open(Instant::now());
         Ok(())
     }
 
@@ -503,18 +510,21 @@ impl NiceEguiApp for App {
         let Some(gui) = &self.gui else { return };
         FRAMES.fetch_add(1, Ordering::Relaxed);
         let shared = &self.view.params.shared;
-        let logical = frame.baseview_window().size().logical;
+        let now = Instant::now();
+        let real = frame.baseview_window().size();
+        let logical = real.logical;
         let size = (logical.width.round() as u32, logical.height.round() as u32);
         window::apply_zoom(ui.ctx(), size, DESIGN);
-        let (zoom, has_station) = shared.read(|p| (p.zoom, p.has_station));
-        let wanted = window::scaled_size(DESIGN, zoom);
+        self.size.follow(now, size, real.scale_factor);
+        let has_station = shared.read(|p| p.has_station);
+        let wanted = self.size.wanted();
         if std::mem::take(&mut self.opening) && size != wanted {
             window::request_size(ui.ctx(), wanted);
         }
         // Not through egui: on macOS a request made while a frame is drawn is lost when the frame ends,
         // and egui makes no second one. This one waits for the window's timer.
         self.repaint.request_repaint();
-        let setup_zoom = zoom;
+        self.view.state.zoom = self.size.zoom();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
@@ -528,21 +538,21 @@ impl NiceEguiApp for App {
                 let grip = window::resize_grip(ui, size, DESIGN, 1.0);
                 if let Some(size) = grip.request {
                     window::request_size(ui.ctx(), size);
+                    self.size.asked(now);
                 }
-                let shared = &self.view.params.shared;
                 if let Some(scale) = grip.settled {
-                    shared.edit(|p| p.zoom = scale);
-                } else {
+                    self.size.choose(scale);
+                } else if self.view.state.zoom != self.size.zoom() {
                     // SETUP changed it.
-                    let zoom = shared.read(|p| p.zoom);
-                    if zoom != setup_zoom {
-                        window::request_size(ui.ctx(), window::scaled_size(DESIGN, zoom));
-                    }
+                    self.size.choose(self.view.state.zoom);
+                    window::request_size(ui.ctx(), self.size.wanted());
+                    self.size.asked(now);
                 }
             });
     }
 
     fn editor_closed(&mut self) {
+        self.size.close();
         // A dialog, a drag and an open field belong to the window.
         self.gui = None;
         self.view.state.job = None;
@@ -554,7 +564,8 @@ impl NiceEguiApp for App {
 /// The editor of a plugin with `params`.
 #[must_use]
 pub fn editor(params: Arc<ArrayParams>) -> Option<EguiEditor<App>> {
-    let (w, h) = window::scaled_size(DESIGN, params.shared.read(|p| p.zoom));
+    let size = Size::load();
+    let (w, h) = size.wanted();
     let hint = ResizeHint {
         preserve_aspect_ratio: true,
         aspect_ratio_width: DESIGN.0,
@@ -576,6 +587,7 @@ pub fn editor(params: Arc<ArrayParams>) -> Option<EguiEditor<App>> {
             gui: None,
             repaint,
             opening: true,
+            size,
         },
     )
 }

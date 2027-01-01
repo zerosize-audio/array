@@ -4,6 +4,7 @@ use egui::{Align2, Rect, Ui, pos2, vec2};
 use nice_plug::prelude::Enum;
 use zerosize_ui::{Capsule, Stepper, Type};
 
+use super::State;
 use super::control::{Cx, label, options, prose, row, rule};
 use crate::dsp::spec::LatencyRegime;
 use crate::params::{SLOT_NAMES, gesture};
@@ -13,7 +14,7 @@ const ROW: f32 = 64.0;
 const NAME_W: f32 = 160.0;
 const ABOUT_X: f32 = 480.0;
 
-pub fn show(ui: &mut Ui, cx: &Cx, at: Rect) {
+pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     let p = cx.params;
     let shared = &p.shared;
     let line = |i: usize| {
@@ -75,7 +76,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, at: Rect) {
         gesture(&cx.set, &p.regime, LatencyRegime::from_index(regime));
     }
     row(ui, body(1), 0.0, |ui| {
-        let mut percent = (cx.patch.zoom * 100.0).round() as i32;
+        let mut percent = (st.zoom * 100.0).round() as i32;
         let text = |v: i32| format!("{v} %");
         let stepper = Stepper::new(&mut percent, 60..=250)
             .step(10)
@@ -83,7 +84,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, at: Rect) {
             .format(&text)
             .style(Type::VALUE_SM);
         if ui.add(stepper).changed() {
-            shared.edit(|p| p.zoom = percent as f32 / 100.0);
+            st.zoom = percent as f32 / 100.0;
         }
     });
     let was_light = cx.patch.is_light;
