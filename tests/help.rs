@@ -2,6 +2,7 @@
 
 use array::dsp::mod_dag::{AGITATE, CONTROL, PEAK};
 use array::dsp::spec::{Engine, Map, Spec};
+use array::ui::{GUIDE, TABS, guide};
 
 const PAGE: &str = include_str!("../docs/index.html");
 
@@ -55,4 +56,18 @@ fn the_help_page_has_every_control() {
         "docs/index.html lacks:\n{}",
         gaps.join("\n")
     );
+}
+
+#[test]
+fn every_help_button_leads_to_a_part_of_the_page() {
+    for tab in 0..TABS.len() {
+        for engine in Engine::ALL {
+            let url = guide(tab, engine);
+            let id = url
+                .strip_prefix(GUIDE)
+                .and_then(|rest| rest.strip_prefix('#'));
+            let id = id.expect("an anchor in the guide");
+            assert!(PAGE.contains(&format!("id=\"{id}\"")), "{url}");
+        }
+    }
 }

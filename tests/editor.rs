@@ -7,7 +7,7 @@ use array::dsp::mod_dag::{Dest, Origin, Target};
 use array::dsp::spec::Engine;
 use array::params::{MORPH, gesture};
 use array::presets::{BANKS, FACTORY, find};
-use array::ui::{DESIGN, LIGHT, SKIN, View};
+use array::ui::{DESIGN, LIGHT, SKIN, TABS, View, guide};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use headless::Rig;
 use zerosize_ui::Skin;
@@ -21,6 +21,8 @@ struct Desk {
     ctx: egui::Context,
     time: f64,
     modifiers: Modifiers,
+    /// The pages the last frame asked the browser for.
+    opened: Vec<String>,
 }
 
 impl Desk {
@@ -34,6 +36,7 @@ impl Desk {
             ctx,
             time: 1.0,
             modifiers: Modifiers::NONE,
+            opened: Vec::new(),
         };
         // egui needs a frame to learn where things are.
         desk.frame(vec![]);
@@ -66,6 +69,12 @@ impl Desk {
                 .show(ui, |ui| self.view.draw(ui, &self.rig.gui));
         });
         out.textures_delta.clear();
+        self.opened = (out.platform_output.commands.into_iter())
+            .filter_map(|c| match c {
+                egui::OutputCommand::OpenUrl(to) => Some(to.url),
+                _ => None,
+            })
+            .collect();
     }
 
     fn button(&mut self, at: Pos2, button: PointerButton, pressed: bool) {
@@ -159,7 +168,8 @@ const RANDOM: Pos2 = pos2(1078.0, 174.0);
 /// In the last column of the list that it opens.
 const HOST_LANE: Pos2 = pos2(1202.0, 606.0);
 const ADD_SOURCE: Pos2 = pos2(1174.0, 534.0);
-const UNDO: Pos2 = pos2(1114.0, 30.0);
+const UNDO: Pos2 = pos2(1066.0, 30.0);
+const HELP: Pos2 = pos2(1222.0, 30.0);
 
 /// The middle of a snapshot in the header, and how far down the slider is.
 fn snap(i: usize) -> Pos2 {
@@ -653,5 +663,19 @@ fn a_preset_is_chosen_from_a_bank() {
         d.frame(vec![]);
         d.click(row(presets, 5.0));
         assert_eq!(name(&d), BANKS[2].presets[3].name);
+    }
+}
+
+#[test]
+fn help_opens_the_guide_at_what_is_in_view() {
+    let mut d = Desk::new();
+    for tab in 0..TABS.len() {
+        for slot in 0..3 {
+            d.view.open(tab, slot);
+            d.wait();
+            d.click(HELP);
+            let engine = d.rig.params.slots[slot].engine.value();
+            assert_eq!(d.opened, [guide(tab, engine)], "page {tab}, slot {slot}");
+        }
     }
 }

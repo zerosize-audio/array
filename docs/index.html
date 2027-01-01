@@ -81,7 +81,7 @@
     <path class="d" d="M204 30H292"/>
     <g class="s"><rect x="405" y="18" width="33" height="24" rx="3"/><rect x="445" y="18" width="33" height="24" rx="3"/><rect x="485" y="18" width="33" height="24" rx="3"/><rect x="525" y="18" width="33" height="24" rx="3"/></g>
     <path class="d" d="M422 51H542M696 30H762M914 30H980"/><circle class="dot" cx="748" cy="30" r="6"/><circle class="dot" cx="970" cy="30" r="6"/>
-    <rect class="d" x="1076" y="13" width="76" height="34" rx="3"/><rect class="d" x="1164" y="13" width="76" height="34" rx="3"/>
+    <rect class="d" x="1030" y="13" width="76" height="34" rx="3"/><rect class="d" x="1118" y="13" width="76" height="34" rx="3"/><rect class="d" x="1206" y="13" width="34" height="34" rx="3"/><text x="1223" y="36" text-anchor="middle" style="font-size:18px">?</text>
     <path class="d" d="M60 103H92M252 103H284M444 103H476M636 103H652"/>
     <rect class="s on" x="92" y="89" width="160" height="28" rx="4"/><rect class="s" x="284" y="89" width="160" height="28" rx="4"/><rect class="s" x="476" y="89" width="160" height="28" rx="4"/>
     <circle class="dot" cx="108" cy="103" r="4"/><circle class="dot" cx="300" cy="103" r="4"/><circle class="dot" cx="492" cy="103" r="4"/>
@@ -106,7 +106,7 @@
     <a href="#f1" aria-label="1, preset"><circle cx="248" cy="30" r="17"/><text x="248" y="37">1</text></a>
     <a href="#f2" aria-label="2, snapshots"><circle cx="582" cy="30" r="17"/><text x="582" y="37">2</text></a>
     <a href="#f3" aria-label="3, mix and output"><circle cx="838" cy="30" r="17"/><text x="838" y="37">3</text></a>
-    <a href="#f4" aria-label="4, undo and redo"><circle cx="1158" cy="30" r="17"/><text x="1158" y="37">4</text></a>
+    <a href="#f4" aria-label="4, undo, redo and help"><circle cx="1112" cy="30" r="17"/><text x="1112" y="37">4</text></a>
     <a href="#f5" aria-label="5, path"><circle cx="364" cy="103" r="17"/><text x="364" y="110">5</text></a>
     <a href="#f6" aria-label="6, route"><circle cx="786" cy="103" r="17"/><text x="786" y="110">6</text></a>
     <a href="#f7" aria-label="7, snap and arrange"><circle cx="594" cy="174" r="17"/><text x="594" y="181">7</text></a>
@@ -124,7 +124,7 @@
     <li id="f1"><i>1</i><span><b>PRESET</b> Click the name for the list: ten banks of ten, and seven more to start from. <b>SAVE FILE</b> and <b>LOAD FILE</b> are at its end.</span></li>
     <li id="f2"><i>2</i><span><b>1 2 3 4</b> Snapshots. Click an empty one to store the sound, a full one to go there. Two or more full, and the slider under them morphs by hand.</span></li>
     <li id="f3"><i>3</i><span><b>MIX</b> is how much of the effect you hear against the dry sound, <b>OUT</b> how loud it all is.</span></li>
-    <li id="f4"><i>4</i><span><b>UNDO</b> and <b>REDO</b>, up to a hundred gestures.</span></li>
+    <li id="f4"><i>4</i><span><b>UNDO</b> and <b>REDO</b>, up to a hundred gestures. <b>?</b> opens this guide at the part about what you see.</span></li>
     <li id="f5"><i>5</i><span><b>A B C</b> The three slots. Click one to work on it. Its lamp switches it on and off.</span></li>
     <li id="f6"><i>6</i><span><b>ROUTE</b> How the three are wired. See <a href="#path">path</a>.</span></li>
     <li id="f7"><i>7</i><span><b>SNAP TO</b> keeps pitches on a scale or chord. <b>ARRANGE</b> places all cursors at once.</span></li>
@@ -436,7 +436,7 @@
     <tr><th>COLOURS</th><td><b>DARK</b> or <b>LIGHT</b>, for this project.</td></tr>
     <tr><th>STATION</th><td>The space station behind the pages, on or off.</td></tr>
   </table>
-  <h3>Analyzer</h3>
+  <h3 id="analyzer">Analyzer</h3>
   <p>The spectrum of the input as a thin line and of the output in blue, and how loud the input, the sidechain and the output are.</p>
 </section>
 

@@ -33,6 +33,7 @@ use zerosize_ui::{Button, Chrome, Header, Neutrals, Skin, Spread, TabBar, metric
 
 use crate::dsp::cursor::Rng;
 use crate::dsp::mod_dag::{Dest, Origin, Target};
+use crate::dsp::spec::Engine;
 use crate::params::{ArrayParams, GAIN, UNIT};
 use crate::state::Patch;
 use analyzer::Analyzer;
@@ -83,6 +84,19 @@ const MODULATION: usize = 1;
 const XMOD: usize = 2;
 const GRID: usize = 3;
 const ANALYZER: usize = 4;
+
+/// The user guide: docs/index.html, which .github/workflows/pages.yml publishes.
+pub const GUIDE: &str = "https://zerosize-audio.github.io/array/";
+
+/// The part of the guide about the page `tab`, and on SOUND about `engine`.
+#[must_use]
+pub fn guide(tab: usize, engine: Engine) -> String {
+    let part = match tab {
+        SOUND => engine.name(),
+        _ => TABS[tab],
+    };
+    format!("{GUIDE}#{}", part.to_lowercase().replace('/', "-"))
+}
 
 /// What the editor remembers between frames.
 struct State {
@@ -339,11 +353,22 @@ fn catch_up(ui: &Ui, cx: &Cx, st: &mut State) {
 fn header(ui: &mut Ui, cx: &Cx, st: &mut State) {
     let p = cx.params;
     if st.tab == XMOD {
-        Header::new("ARRAY").show(ui, |ui| p.xmod.readouts(ui), |ui| p.xmod.tools(ui));
+        let mut asked = None;
+        Header::new("ARRAY").show(
+            ui,
+            |ui| p.xmod.readouts(ui),
+            |ui| {
+                asked = Some(question(ui));
+                p.xmod.tools(ui);
+            },
+        );
+        if let Some(button) = asked {
+            help(cx, st, &button);
+        }
         return;
     }
     let can = st.history.can();
-    let mut undo = None;
+    let (mut undo, mut asked) = (None, None);
     Header::new("ARRAY").show(
         ui,
         |ui| {
@@ -353,6 +378,7 @@ fn header(ui: &mut Ui, cx: &Cx, st: &mut State) {
             mini(ui, cx, &p.gain, &GAIN, "OUT", 64.0);
         },
         |ui| {
+            asked = Some(question(ui));
             for (name, forward) in [("REDO", true), ("UNDO", false)] {
                 let button = ui.add_enabled(can[usize::from(forward)], Button::new(name));
                 if button.clicked() {
@@ -361,8 +387,29 @@ fn header(ui: &mut Ui, cx: &Cx, st: &mut State) {
             }
         },
     );
+    if let Some(button) = asked {
+        help(cx, st, &button);
+    }
     if let Some(forward) = undo {
         history::step(cx, st, forward);
+    }
+}
+
+/// The button for the guide.
+fn question(ui: &mut Ui) -> egui::Response {
+    ui.add(Button::new("?").width(metrics::BUTTON_H))
+}
+
+/// Opens the guide in the browser, at what is in view, when `button` is clicked.
+fn help(cx: &Cx, st: &mut State, button: &egui::Response) {
+    if button.hovered() {
+        st.info = "Opens the user guide in your browser, at the part about what you see.";
+    }
+    if button.clicked() {
+        let engine = cx.params.slots[st.slot].engine.value();
+        button
+            .ctx
+            .open_url(egui::OpenUrl::new_tab(guide(st.tab, engine)));
     }
 }
 
