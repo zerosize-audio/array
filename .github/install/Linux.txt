@@ -1,0 +1,8 @@
+Array for Linux, x86-64, glibc 2.35 or newer
+
+Copy the format your DAW uses:
+  Array.clap  to  ~/.clap
+  Array.vst3  to  ~/.vst3
+
+Your DAW lists two plugins: Array, an audio effect with a sidechain, and Array MIDI,
+the same effect for hosts that only send notes to plugins that ask for them.

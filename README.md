@@ -27,13 +27,13 @@ Array comes with 100 presets in ten banks, and seven more to start from: [docs/p
 
 ## Install
 
-There are no releases yet. You can [build the plugins](#building), or take the ones that CI built: open the latest green run on the [Actions page](https://github.com/zerosize-audio/array/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess) and download the file for your system under Artifacts. GitHub asks you to sign in for that, and keeps the files for a limited time.
+Download the file for your system from the [latest release](https://github.com/zerosize-audio/array/releases/latest), or [build the plugins](#building) yourself.
 
-| System | Artifact | Put the plugins in |
+| System | File | Put the plugins in |
 | --- | --- | --- |
-| macOS 11 or newer, Apple silicon or Intel | `array-macos-universal` | `CLAP`, `VST3` and `Components` (Audio Unit) in `~/Library/Audio/Plug-Ins` |
-| Windows, 64-bit | `array-windows-x86_64` | `C:\Program Files\Common Files\CLAP` and `C:\Program Files\Common Files\VST3` |
-| Linux, x86-64, glibc 2.35 or newer | `array-linux-x86_64` | `~/.clap` and `~/.vst3` |
+| macOS 11 or newer, Apple silicon or Intel | `Array-…-macOS.zip` | `CLAP`, `VST3` and `Components` (Audio Unit) in `~/Library/Audio/Plug-Ins` |
+| Windows 10 or newer, 64-bit | `Array-…-Windows.zip` | `C:\Program Files\Common Files\CLAP` and `C:\Program Files\Common Files\VST3` |
+| Linux, x86-64, glibc 2.35 or newer | `Array-…-Linux.zip` | `~/.clap` and `~/.vst3` |
 
 You need only the format your DAW uses. The macOS build isn't notarized. If your DAW refuses to load it, clear the download flag of that format:
 

@@ -1,0 +1,8 @@
+Array for Windows 10 or newer, 64-bit
+
+Copy the format your DAW uses:
+  Array.clap  to  C:\Program Files\Common Files\CLAP
+  Array.vst3  to  C:\Program Files\Common Files\VST3
+
+Your DAW lists two plugins: Array, an audio effect with a sidechain, and Array MIDI,
+the same effect for hosts that only send notes to plugins that ask for them.

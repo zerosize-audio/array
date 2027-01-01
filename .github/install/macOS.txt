@@ -1,0 +1,14 @@
+Array for macOS 11 or newer, Apple silicon and Intel
+
+Copy the format your DAW uses:
+  Array.clap       to  ~/Library/Audio/Plug-Ins/CLAP
+  Array.vst3       to  ~/Library/Audio/Plug-Ins/VST3
+  Array.component  to  ~/Library/Audio/Plug-Ins/Components
+
+The plugins are not notarized. If your DAW refuses to load one, run the line for its format:
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/Array.clap
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Array.vst3
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/Array.component
+
+Your DAW lists two plugins: Array, an audio effect with a sidechain, and Array MIDI,
+the same effect for hosts that only send notes to plugins that ask for them.
