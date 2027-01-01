@@ -1,10 +1,11 @@
 [workspace]
 resolver = "3"
 members = [".", "xtask"]
+exclude = ["vendor/egui-baseview"]
 
 [package]
 name = "array"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT OR Apache-2.0"
@@ -93,3 +94,8 @@ strip = "none"
 opt-level = 2
 [profile.test]
 opt-level = 2
+
+# egui-baseview 0.9.0 with one change: a host that dispatches window messages inside a frame no longer
+# ends it with a panic. See vendor/egui-baseview/README.md.
+[patch.crates-io]
+egui-baseview = { path = "vendor/egui-baseview" }
