@@ -1,6 +1,6 @@
 # Presets
 
-Click the name in the header to open the list: banks on the left, their presets on the right. It stays open while you try them, and the arrows beside the name step through all of them.
+Click the name in the header to open the list: banks on the left, their presets on the right. The arrows beside the name step through all of them. Point at the name to read what the preset does.
 
 In every bank but START, MACRO 1 (M1) changes the preset the way the table says. All are set so that the limiter at the end has next to nothing to do with a signal around -19 dB RMS, and are roughly as loud as what goes in.
 

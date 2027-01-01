@@ -197,7 +197,8 @@ fn octave(ui: &mut Ui, cx: &Cx) {
     let stepper = Stepper::new(&mut octave, 0..=9)
         .caption("NOTES FROM")
         .format(&text)
-        .style(Type::VALUE_SM);
+        .style(Type::VALUE_SM)
+        .list(10);
     if ui.add(stepper).changed() {
         gesture(&cx.set, p, octave);
     }

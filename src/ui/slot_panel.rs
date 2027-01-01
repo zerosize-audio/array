@@ -207,7 +207,8 @@ fn lane(ui: &mut Ui, cx: &Cx, at: Rect, to: Dest) {
         let stepper = Stepper::new(&mut auto, 0..=AUTOS as i32)
             .caption("HOST LANE")
             .format(&name)
-            .style(Type::VALUE_SM);
+            .style(Type::VALUE_SM)
+            .list(PopupList::ROWS);
         if ui.add(stepper).changed() {
             cx.params.shared.edit(|p| {
                 p.mods.autos.retain(|_, d| *d != to);

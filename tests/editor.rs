@@ -493,15 +493,27 @@ fn a_preset_is_chosen_from_a_bank() {
     assert_eq!(name(&d), FACTORY[1].name);
     d.click(PRESET);
     d.frame(vec![]);
-    let row = |i: f32| pos2(0.0, 174.0 + 32.0 * i);
-    d.click(row(2.0) + vec2(230.0, 0.0));
-    d.click(row(3.0) + vec2(500.0, 0.0));
+    // Rows of the kit's lists: the banks, then the presets beside them.
+    let row = |x: f32, i: f32| pos2(x, 62.0 + 26.0 * (i + 0.5));
+    let (banks, presets) = (200.0, 330.0);
+    d.click(row(banks, 2.0));
+    assert_eq!(name(&d), FACTORY[1].name);
+    d.click(row(presets, 3.0));
     assert_eq!(name(&d), BANKS[2].presets[3].name);
-    // It stays for the next one, until a click beside it.
-    d.click(row(4.0) + vec2(500.0, 0.0));
-    assert_eq!(name(&d), BANKS[2].presets[4].name);
-    d.click(pos2(100.0, 800.0));
-    d.frame(vec![]);
-    d.click(row(5.0) + vec2(500.0, 0.0));
-    assert_eq!(name(&d), BANKS[2].presets[4].name);
+    // That closed the lists.
+    d.click(row(presets, 4.0));
+    assert_eq!(name(&d), BANKS[2].presets[3].name);
+    // So do Escape and a click beside them.
+    for leave in [true, false] {
+        d.click(PRESET);
+        d.frame(vec![]);
+        if leave {
+            d.key(Key::Escape);
+        } else {
+            d.click(pos2(100.0, 800.0));
+        }
+        d.frame(vec![]);
+        d.click(row(presets, 5.0));
+        assert_eq!(name(&d), BANKS[2].presets[3].name);
+    }
 }

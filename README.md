@@ -49,7 +49,7 @@ Your DAW will list two plugins. **Array** is an audio effect with a sidechain. *
 
 Everything that makes the sound is on one page, **SOUND**: the path through the three slots at the top, the slot you clicked with its pad and knobs, and along the bottom everything that can move a control. The line above the tabs says what the thing under the pointer does.
 
-- **Presets:** click the name in the header for the list. It stays open while you try them. MACRO 1 has a job in each of them, and the list says which.
+- **Presets:** click the name in the header for the list, a bank first and then a preset. The arrows beside the name step through all of them. MACRO 1 has a job in each, and the line above the tabs says which when you point at the name.
 - **Path:** click a slot to work on it, and its lamp to switch it off. ROUTE rewires the three.
 - **Pad:** click adds a cursor and double-click removes it. Drag moves the selection, and dragging over empty space selects. The wheel turns the third axis. Shift is fine, Alt keeps to one axis, and Ctrl or Cmd pulls the cursors after the pointer on a rubber band. In GRAIN, right-click freezes a cursor.
 - **Modulation:** drag a source onto a knob, an axis or a cursor. With Ctrl or Cmd held it starts at 0 %. Or do it by clicks: ADD SOURCE under the knobs, or CONNECT TO on the MODULATION page. The list under the knobs has everything that moves the control you last touched, with its depth. Pointing at a source rings what it moves.
