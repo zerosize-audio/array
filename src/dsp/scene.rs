@@ -28,7 +28,7 @@ pub struct SlotScene {
 fn knobs<'de, D: Deserializer<'de>>(d: D) -> Result<[f32; KNOBS], D::Error> {
     let stored = Vec::<f32>::deserialize(d)?;
     if stored.len() > KNOBS {
-        return Err(D::Error::invalid_length(stored.len(), &"at most 11 knobs"));
+        return Err(D::Error::invalid_length(stored.len(), &"at most 13 knobs"));
     }
     let mut knobs = [0.0; KNOBS];
     knobs[KNOBS - LATER.len()..].copy_from_slice(&LATER);

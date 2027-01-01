@@ -49,6 +49,12 @@ knob_10_3
 knob_11_1
 knob_11_2
 knob_11_3
+knob_12_1
+knob_12_2
+knob_12_3
+knob_13_1
+knob_13_2
+knob_13_3
 knob_1_1
 knob_1_2
 knob_1_3

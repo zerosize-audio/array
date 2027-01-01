@@ -5,7 +5,8 @@
 //! the input drive their levels, without latency. MORPH takes pitch, level and noise of up to
 //! [`MAX_PARTIALS`] partials from the input and the side input, and moves between the two. Its
 //! cursors share the partials, which are dealt out to them in turn. Between the two halves the
-//! partials can be held, smeared over time, thinned out and stretched apart.
+//! partials can be held, smeared over time, thinned out and stretched apart. A curve through
+//! their levels, the timbre, can move without them or stay where it is when they move.
 //!
 //! The oscillators run in banks of sixteen. Where the processor has AVX2, the same code runs in
 //! a second build that computes eight of them at once, with the same result to the last bit.
@@ -439,6 +440,105 @@ fn kept(keep: usize, rank: f32, level: f32) -> f32 {
     }
 }
 
+/// Points of the timbre's curve, a semitone apart from 20 Hz on.
+const POINTS: usize = 128;
+/// No partial gets louder than this by moving along the curve: 24 dB, in octaves of amplitude.
+const MOST: f32 = 4.0;
+
+/// Where a pitch lies on the curve.
+fn place(hz: f32) -> f32 {
+    (hz / 20.0).log2() * 12.0
+}
+
+/// How loud a frame is at every pitch, whether or not a partial is there.
+#[derive(Clone, Copy)]
+struct Timbre {
+    /// In octaves of amplitude.
+    curve: [f32; POINTS],
+    /// Where each partial was found, and the curve there.
+    found: Lanes<MAX_PARTIALS>,
+    level: Lanes<MAX_PARTIALS>,
+    /// Where it plays when its cursor leaves it alone.
+    plays: Lanes<MAX_PARTIALS>,
+}
+
+impl Default for Timbre {
+    fn default() -> Self {
+        Self {
+            curve: [0.0; POINTS],
+            found: Lanes::ZERO,
+            level: Lanes::ZERO,
+            plays: Lanes::ZERO,
+        }
+    }
+}
+
+impl Timbre {
+    fn at(&self, place: f32) -> f32 {
+        let place = place.clamp(0.0, (POINTS - 1) as f32);
+        let i = (place as usize).min(POINTS - 2);
+        self.curve[i] + (self.curve[i + 1] - self.curve[i]) * (place - i as f32)
+    }
+
+    /// How much louder partial `p` is, in octaves, where the curve is `down` semitones further
+    /// on. `moved` is how far its cursor moves it, if the curve stays behind.
+    fn change(&self, p: usize, down: f32, moved: Option<f32>) -> f32 {
+        let from = moved.map_or(self.found[p], |by| self.plays[p] + by);
+        (self.at(from - down) - self.level[p]).min(MOST)
+    }
+
+    /// Lay the curve over `found`, whose harmonics are `root` apart and which play at `plays`.
+    fn draw(&mut self, found: &Partials, plays: &Lanes<MAX_PARTIALS>, root: f32) {
+        let mut tones = [(0.0_f32, 0.0_f32); MAX_PARTIALS];
+        let mut count = 0;
+        for (hz, amp) in found.hz.0.iter().zip(&found.amp.0) {
+            if *amp > 0.0 {
+                tones[count] = (*hz, *amp);
+                count += 1;
+            }
+        }
+        let tones = &mut tones[..count];
+        if tones.is_empty() {
+            return;
+        }
+        tones.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        // What lies between two harmonics must not dent the curve: each tone counts as loud as
+        // the loudest nearby.
+        let level = |i: usize| {
+            let near = |t: &&(f32, f32)| (t.0 - tones[i].0).abs() < 0.6 * root;
+            let below = tones[..i].iter().rev().take_while(near);
+            let above = tones[i..].iter().take_while(near);
+            let loudest = below.chain(above).fold(0.0_f32, |m, t| m.max(t.1));
+            (place(tones[i].0), loudest.log2())
+        };
+        let mut low = level(0);
+        let mut high = low;
+        let mut next = 1;
+        for (i, v) in self.curve.iter_mut().enumerate() {
+            let at = i as f32;
+            while high.0 <= at && next < tones.len() {
+                (low, high) = (high, level(next));
+                next += 1;
+            }
+            *v = if at <= low.0 {
+                low.1
+            } else if at < high.0 {
+                low.1 + (high.1 - low.1) * (at - low.0) / (high.0 - low.0)
+            } else {
+                // Above the highest it falls by 24 dB an octave.
+                high.1 - (at - high.0) * (4.0 / 12.0)
+            };
+        }
+        for p in 0..MAX_PARTIALS {
+            if found.amp[p] > 0.0 {
+                self.found[p] = place(found.hz[p]);
+                self.level[p] = self.at(self.found[p]);
+                self.plays[p] = place(plays[p]);
+            }
+        }
+    }
+}
+
 /// The analysis half of MORPH.
 struct Analysis {
     fft: Fft,
@@ -457,6 +557,8 @@ struct Analysis {
     waiting: Partials,
     heading: Partials,
     leaving: Partials,
+    /// The timbre of each of these three.
+    timbre: [Timbre; 3],
 }
 
 impl Analysis {
@@ -476,6 +578,7 @@ impl Analysis {
             waiting: Partials::default(),
             heading: Partials::default(),
             leaving: Partials::default(),
+            timbre: [Timbre::default(); 3],
         }
     }
 
@@ -484,6 +587,7 @@ impl Analysis {
         self.side.reset();
         self.fill = 0;
         (self.waiting, self.heading, self.leaving) = Default::default();
+        self.timbre = [Timbre::default(); 3];
         self.found = Partials::default();
         self.was_held.fill(false);
     }
@@ -506,6 +610,7 @@ impl Analysis {
         }
         self.leaving = self.heading;
         self.heading = self.waiting;
+        self.timbre.rotate_right(1);
         // By now it is known whether a partial that was new a frame ago is a tone. Without this
         // every attack would begin with a burst of noise.
         for p in 0..MAX_PARTIALS {
@@ -600,12 +705,63 @@ impl Analysis {
                 *hz *= rank.powf(wish.stretch);
             }
         }
+        let heard = if wish.morph > 0.5 {
+            &self.side
+        } else {
+            &self.main
+        };
+        self.timbre[0].draw(&self.found, &self.waiting.hz, heard.root);
         if wish.keep > 0 {
             let loudest = self.found.amp.0.iter().copied().fold(FLOOR, f32::max);
             for (amp, rank) in self.waiting.amp.0.iter_mut().zip(&self.rank.0) {
                 *amp *= kept(wish.keep, *rank, *amp / loudest);
             }
         }
+    }
+}
+
+impl Analysis {
+    /// What FORMANT and TIMBRE do to the level of each partial, `t` of the way to the next
+    /// frame, if anything. `gain` is that of the cursors. All of it together stays as loud.
+    fn recast(&self, f: &Frame, t: f32, gain: &SimdLanes) -> Option<Lanes<MAX_PARTIALS>> {
+        let stays = f.step(E, k::TIMBRE) == 1;
+        let formant: SimdLanes = Lanes::from_fn(|i| f.lane_knob(E, k::FORMANT, i));
+        if !stays && formant.0[..f.lanes].iter().all(|v| *v == 0.0) {
+            return None;
+        }
+        let (from, to) = (&self.leaving.amp, &self.heading.amp);
+        let [_, next, last] = &self.timbre;
+        let is_shared = f.step(E, k::PARTIALS) > 0;
+        let (mut before, mut after) = (0.0, 0.0);
+        let mut by = Lanes::splat(1.0);
+        for p in 0..MAX_PARTIALS {
+            let cursor = if is_shared { p % f.lanes } else { p };
+            if cursor >= f.lanes || (from[p] == 0.0 && to[p] == 0.0) {
+                continue;
+            }
+            let moved = stays.then(|| (f.x[cursor] - 0.5) * 48.0);
+            let change = |t: &Timbre| t.change(p, formant[cursor], moved);
+            // One that comes or goes has a place in one of the frames only.
+            let octaves = if from[p] == 0.0 {
+                change(next)
+            } else if to[p] == 0.0 {
+                change(last)
+            } else {
+                let last = change(last);
+                last + (change(next) - last) * t
+            };
+            by[p] = octaves.exp2();
+            let amp = (from[p] + (to[p] - from[p]) * t) * gain[cursor];
+            before += amp * amp;
+            after += (amp * by[p]).powi(2);
+        }
+        if after > 0.0 {
+            let level = (before / after).sqrt().min(MOST.exp2());
+            for by in &mut by.0 {
+                *by *= level;
+            }
+        }
+        Some(by)
     }
 }
 
@@ -871,6 +1027,7 @@ impl Loris {
             gain[i] = 10.0_f32.powf((f.y[i] - 0.5) * 2.4) * f.gain(E, i);
         }
         let is_shared = f.step(E, k::PARTIALS) > 0;
+        let recast = self.analysis.recast(f, t, &gain);
         for (b, bank) in self.banks.iter_mut().enumerate() {
             let range = b * N..(b + 1) * N;
             let is_silent = |p: &Partials| p.amp.0[range.clone()].iter().all(|a| *a == 0.0);
@@ -891,6 +1048,9 @@ impl Loris {
                 if cursor < f.lanes {
                     hz[i] *= ratio[cursor];
                     amp[i] *= gain[cursor];
+                    if let Some(recast) = &recast {
+                        amp[i] *= recast[p];
+                    }
                     let pan = stereo_gains(p, f.spread[cursor]);
                     (bank.pan[0][i], bank.pan[1][i]) = pan.into();
                 } else {
@@ -1363,6 +1523,63 @@ mod tests {
         .fold(0.0, f64::max);
         for hz in [523.3, 659.3, 784.0] {
             assert!(at(hz) > 8.0 * between, "{hz}: {} {between}", at(hz));
+        }
+    }
+
+    /// The middle of the timbre of a vowel sung at 150 Hz, whose formant is at 1 kHz, when all
+    /// cursors are `up` semitones from the middle. Harmonics of `hz` measure it.
+    fn formant(knobs: &[(usize, f32)], up: f32, hz: f64) -> f64 {
+        let input: Vec<Stereo> = (0..48_000)
+            .map(|i| {
+                let v: f64 = (1..=30)
+                    .map(|h| {
+                        let hz = 150.0 * f64::from(h);
+                        let level = (-((hz / 1000.0).log2() * 2.5).powi(2)).exp() + 0.01;
+                        (std::f64::consts::TAU * hz * f64::from(i) / 48e3).sin() * level
+                    })
+                    .sum();
+                [v as f32 * 0.1; 2]
+            })
+            .collect();
+        let mut f = shared(4, 64);
+        f.x.0.fill(0.5 + up / 48.0);
+        for (k, v) in knobs {
+            f.knobs[*k] = SimdLanes::splat(E.knobs()[*k].map.norm(*v));
+        }
+        let out = left(&rebuild(&mut Loris::new(SR), &f, &input));
+        let (mut sum, mut all) = (0.0, 0.0);
+        for h in 1..=30 {
+            let hz = hz * f64::from(h);
+            let power = tone(&out[24_000..], hz, 48e3).powi(2);
+            (sum, all) = (sum + power * hz.log2(), all + power);
+        }
+        assert!(all.sqrt() > 0.03, "harmonics of {hz} at {}", all.sqrt());
+        (sum / all).exp2()
+    }
+
+    #[test]
+    fn timbre_and_pitch_move_apart() {
+        let fifth = 150.0 * 2.0_f64.powf(7.0 / 12.0);
+        let near = |is: f64, hz: f64| assert!((is / hz).log2().abs() < 0.1, "{is} for {hz}");
+        let found = formant(&[], 0.0, 150.0);
+        near(found, 1000.0);
+        // With the pitch, without it, and without the pitch.
+        near(formant(&[], 7.0, fifth), 1500.0);
+        near(formant(&[(k::TIMBRE, 1.0)], 7.0, fifth), 1000.0);
+        near(formant(&[(k::FORMANT, 7.0)], 0.0, 150.0), 1500.0);
+        near(formant(&[(k::FORMANT, -7.0)], 0.0, 150.0), 667.0);
+        // Nothing moves, so nothing changes.
+        near(formant(&[(k::TIMBRE, 1.0)], 0.0, 150.0), found);
+    }
+
+    #[test]
+    fn another_timbre_is_as_loud() {
+        let input = comb(200.0, &[1, 2, 3, 4, 7]);
+        let level = |knobs: &[(usize, f32)]| rms(&with(knobs, &input)[24_000..]);
+        let plain = level(&[]);
+        for formant in [-12.0, 5.0, 12.0] {
+            let share = level(&[(k::FORMANT, formant)]) / plain;
+            assert!((share - 1.0).abs() < 0.05, "{share} at {formant}");
         }
     }
 

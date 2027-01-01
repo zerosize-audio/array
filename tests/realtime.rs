@@ -167,7 +167,7 @@ fn the_parameter_tree_is_fixed_and_its_ids_are_unique() {
         "source_3",
         "knob_1_1",
         "knob_8_3",
-        "knob_11_3",
+        "knob_13_3",
         "slot_mix_1",
         "spread_3",
         "macro_1",
@@ -179,5 +179,5 @@ fn the_parameter_tree_is_fixed_and_its_ids_are_unique() {
     ] {
         assert!(ids.iter().any(|i| i == id), "{id} is missing from {ids:?}");
     }
-    assert_eq!(ids.len(), 9 + 3 * 16 + 4 * 4 + 64);
+    assert_eq!(ids.len(), 9 + 3 * 18 + 4 * 4 + 64);
 }

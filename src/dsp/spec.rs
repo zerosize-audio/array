@@ -7,10 +7,10 @@ use nice_plug::prelude::Enum;
 use serde::{Deserialize, Serialize};
 
 /// Assignable knobs per slot, besides Mix and Spread.
-pub const KNOBS: usize = 11;
-/// Where the knobs after the eighth, which 0.1 did not have, stand in the projects it made. None
-/// of them does anything there.
-pub const LATER: [f32; KNOBS - 8] = [0.5, 0.0, 0.0];
+pub const KNOBS: usize = 13;
+/// Where the knobs after the eighth, which came after 0.1.1, stand in the projects from before
+/// them. None of them does anything there.
+pub const LATER: [f32; KNOBS - 8] = [0.5, 0.0, 0.0, 0.5, 0.0];
 
 #[derive(Enum, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Engine {
@@ -327,6 +327,8 @@ pub mod knob {
         pub const STRETCH: usize = 8;
         pub const SMEAR: usize = 9;
         pub const KEEP: usize = 10;
+        pub const FORMANT: usize = 11;
+        pub const TIMBRE: usize = 12;
     }
     pub mod grain {
         pub const WINDOW: usize = 0;
@@ -394,7 +396,7 @@ static RESON: [Spec; 7] = [
     spec("EXCITER", Map::Steps(&["INPUT", "SIDE", "GATE"]), 0.0),
     spec("ROTATE", PERCENT, 0.0),
 ];
-static LORIS: [Spec; 11] = [
+static LORIS: [Spec; 13] = [
     spec("MODE", Map::Steps(&["GEN", "MORPH"]), 0.0),
     spec(
         "RATIO",
@@ -439,6 +441,16 @@ static LORIS: [Spec; 11] = [
         Map::Steps(&["ALL", "ODD", "EVEN", "LOUD", "QUIET"]),
         LATER[2],
     ),
+    spec(
+        "FORMANT",
+        Map::Lin {
+            lo: -12.0,
+            hi: 12.0,
+            unit: "st",
+        },
+        LATER[3],
+    ),
+    spec("TIMBRE", Map::Steps(&["MOVES", "STAYS"]), LATER[4]),
 ];
 static GRAIN: [Spec; 6] = [
     spec(
@@ -685,7 +697,13 @@ impl Engine {
         match (self, k) {
             (
                 Self::Loris,
-                loris::MORPH | loris::PARTIALS | loris::STRETCH | loris::SMEAR | loris::KEEP,
+                loris::MORPH
+                | loris::PARTIALS
+                | loris::STRETCH
+                | loris::SMEAR
+                | loris::KEEP
+                | loris::FORMANT
+                | loris::TIMBRE,
             ) => spectral,
             (Self::Loris, loris::RATIO | loris::FOLLOW | loris::REACT | loris::SELECT) => !spectral,
             _ => true,
