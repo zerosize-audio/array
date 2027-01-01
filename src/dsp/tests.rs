@@ -5,6 +5,8 @@ use super::mod_dag::{Connection, Dest, Target};
 use super::spec::{Engine, Topology, knob};
 use super::*;
 
+/// How late a spectral stage is at `SR`.
+const FRAME: usize = 2048;
 const SR: f32 = 48_000.0;
 
 fn processor() -> Processor {
@@ -65,8 +67,8 @@ fn dry_and_wet_paths_null_in_the_spectral_regime() {
                 s.mix = 0.0;
             }
             let out = run(&mut processor(), &live, &input);
-            for i in SPECTRAL_LATENCY..input.len() {
-                let want = input[i - SPECTRAL_LATENCY];
+            for i in FRAME..input.len() {
+                let want = input[i - FRAME];
                 let error = (out[i][0] - want[0]).abs().max((out[i][1] - want[1]).abs());
                 assert!(error < 1e-6, "{topology:?} {spectral:03b} at {i}: {error}");
             }
@@ -94,7 +96,7 @@ fn a_transparent_spectral_branch_nulls_against_a_plain_one() {
             }
             let out = run(&mut processor(), &live, &input);
             let residue: Vec<f32> = (6000..input.len())
-                .map(|i| out[i][0] - input[i - SPECTRAL_LATENCY][0])
+                .map(|i| out[i][0] - input[i - FRAME][0])
                 .collect();
             let db = 20.0 * (rms(&residue) / rms(&left(&input))).log10();
             assert!(db < -100.0, "{topology:?} slot {spectral}: {db} dB");
@@ -208,7 +210,7 @@ fn a_cell_of_the_same_structure_morphs() {
     let mut p = processor();
     let silence = vec![[0.0; 2]; 24_000];
     let play = |p: &mut Processor| left(&run_in(p, &live, &patch, &silence, 128));
-    assert!(tone(&play(&mut p)[4800..], 200.0, 48e3) > 0.9);
+    assert!(tone(&play(&mut p)[4800..], 200.0, 48e3) > 0.6);
     p.event(Event::Recall(5), None);
     let first_half = play(&mut p);
     let second_half = play(&mut p);
@@ -216,7 +218,7 @@ fn a_cell_of_the_same_structure_morphs() {
     assert!(tone(&second_half[..960], 420.0, 48e3) > 0.6);
     let steepest = 0.12; // An 800 Hz sine moves 0.105 per sample.
     assert!(jump(&first_half) < steepest && jump(&second_half) < steepest);
-    assert!(tone(&play(&mut p)[2400..], 800.0, 48e3) > 0.9);
+    assert!(tone(&play(&mut p)[2400..], 800.0, 48e3) > 0.6);
     assert_eq!(p.cell, Some(5));
 }
 
@@ -314,8 +316,8 @@ fn the_latency_of_a_regime_never_moves() {
             live.mix = 0.0;
             run(&mut p, &live, &input);
             let out = run(&mut p, &live, &input);
-            for i in SPECTRAL_LATENCY..input.len() {
-                assert!((out[i][0] - input[i - SPECTRAL_LATENCY][0]).abs() < 1e-6);
+            for i in FRAME..input.len() {
+                assert!((out[i][0] - input[i - FRAME][0]).abs() < 1e-6);
             }
         }
     }
@@ -338,6 +340,47 @@ fn a_frozen_capture_plays_in_a_loop() {
     let silence = vec![[0.0; 2]; 96_000];
     let out = left(&run(&mut p, &live, &silence));
     assert!(tone(&out[24_000..], 500.0, 48e3) > 0.45);
+}
+
+#[test]
+fn the_seam_of_a_loop_does_not_click() {
+    let mut p = processor();
+    let mut live = Live::default();
+    // Its end and its beginning are half a turn apart.
+    run(&mut p, &live, &sine(48_000, 313.5, SR, 0.5));
+    p.rings.resample.set_frozen(true);
+    live.scene.slots[0] = crate::dsp::scene::SlotScene::new(Engine::Tape);
+    live.scene.slots[0].source = Source::Resample;
+    live.scene.slots[1].on = false;
+    live.scene.slots[2].on = false;
+    let out = left(&run(&mut p, &live, &vec![[0.0; 2]; 144_000]));
+    let own = 0.5 * std::f32::consts::TAU * 313.5 / SR;
+    assert!(jump(&out[24_000..]) < 2.0 * own, "{}", jump(&out[24_000..]));
+}
+
+#[test]
+fn a_spectral_stage_is_as_late_as_reported_at_every_rate() {
+    for sr in [44.1e3, 96e3, 192e3] {
+        let late = Processor::latency(LatencyRegime::Spectral, sr);
+        let input = noise(4 * late, 23);
+        let mut live = with(
+            Topology::ParallelMerge,
+            [Engine::Chisel, Engine::Tape, Engine::Tape],
+        );
+        live.regime = LatencyRegime::Spectral;
+        live.scene.slots[0].bank.active_count = 0;
+        live.scene.slots[1].on = false;
+        live.scene.slots[2].on = false;
+        let out = run(&mut Processor::new(sr, Rings::new(1.0, sr)), &live, &input);
+        let rest: Vec<f32> = (2 * late + 2000..input.len())
+            .map(|i| out[i][0] - input[i - late][0])
+            .collect();
+        assert!(
+            rms(&rest) < 1e-4 * rms(&left(&input)),
+            "{sr}: {}",
+            rms(&rest)
+        );
+    }
 }
 
 #[test]

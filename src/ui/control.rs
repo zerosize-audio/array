@@ -9,6 +9,7 @@ use zerosize_ui::text::{ellipsize, mono, resolve_in};
 use zerosize_ui::{Segment, Skin, Slider, Stepper, Type, entry, metrics, paint_tracked};
 
 use super::State;
+use super::scales::change_mode;
 use crate::dsp::Telemetry;
 use crate::dsp::expr_vm::Program;
 use crate::dsp::mod_dag::{
@@ -168,6 +169,20 @@ impl Cx<'_> {
 
     /// Set in one gesture.
     pub fn write(&self, to: Dest, v: f32) {
+        if let Dest::Slot {
+            slot,
+            target: Target::Knob(k),
+            ..
+        } = to
+            && usize::from(k) == knob::loris::MODE
+            && self.engine(usize::from(slot)) == Engine::Loris
+        {
+            let mode = Engine::Loris.knobs()[knob::loris::MODE].map;
+            let [from, to] = [self.value(to), v].map(|v| mode.step(v));
+            self.params
+                .shared
+                .edit(|p| change_mode(&mut p.banks[usize::from(slot)], from, to));
+        }
         self.begin(to);
         self.put(to, v);
         self.end(to);

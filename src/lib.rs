@@ -278,7 +278,7 @@ impl<K: Kind> Plugin for Array<K> {
             engine.set_offline(offline);
         }
         self.latency =
-            Processor::latency(self.params.regime.value()) as u32 + self.wiring.wait.frames();
+            Processor::latency(self.params.regime.value(), sr) as u32 + self.wiring.wait.frames();
         context.set_latency_samples(self.latency);
         true
     }
@@ -326,7 +326,8 @@ impl<K: Kind> Plugin for Array<K> {
         let wait = wiring.wait.frames();
         let live = params.live(rack.patch.read());
         rack.live = late.live.next(late.now, live, wait);
-        let latency = Processor::latency(rack.live.regime) as u32 + wait;
+        let latency =
+            Processor::latency(rack.live.regime, params.shared.sample_rate()) as u32 + wait;
         if latency != self.latency {
             self.latency = latency;
             context.set_latency_samples(latency);

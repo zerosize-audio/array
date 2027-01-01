@@ -46,7 +46,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "RINGING PIPE",
         "A comb inside a loop. M1: tunes the pipe.",
-        (-2.7, 5.8),
+        (-2.7, 5.4),
         || {
             around(
                 35.0,
@@ -105,7 +105,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "PALE COPY",
         "Every repeat is made of fewer partials. M1: more breath.",
-        (5.5, 7.4),
+        (3.5, 7.6),
         || {
             around(
                 45.0,
@@ -146,7 +146,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "STAIR OF FOURTHS",
         "Up a fourth, down an octave, again. M1: in reverse.",
-        (2.0, 5.0),
+        (1.7, 5.4),
         || {
             around(
                 50.0,

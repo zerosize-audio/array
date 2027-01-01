@@ -9,11 +9,8 @@ use std::f32::consts::{PI, TAU};
 
 use super::cursor::MAX_CURSORS;
 use super::filter::floor;
-use super::stft::{BINS, Fft, HOP, OverlapAdd, SIZE, hann};
+use super::stft::{Fft, OVERLAP, OverlapAdd, hann};
 
-/// The timbre is drawn over pairs of bins.
-const COARSE: usize = SIZE / 2;
-const POINTS: usize = COARSE / 2 + 1;
 /// Rounds of pulling the curve up to the peaks.
 const ROUNDS: usize = 3;
 /// No bin gets louder than this by moving along the curve: 24 dB, in octaves of amplitude.
@@ -82,7 +79,7 @@ impl std::ops::Neg for Sine {
 }
 
 /// How many turns a bin makes from one frame to the next.
-const SHARE: f32 = HOP as f32 / SIZE as f32;
+const SHARE: f32 = 1.0 / OVERLAP as f32;
 
 /// What becomes of the region around one peak.
 #[derive(Clone, Copy, Debug)]
@@ -97,7 +94,7 @@ pub struct Move {
     pub gain: [f32; 2],
 }
 
-/// A smooth curve over the harmonics, in octaves of amplitude.
+/// A smooth curve over the harmonics, in octaves of amplitude. It is drawn over pairs of bins.
 struct Timbre {
     fft: Fft,
     spectrum: Vec<Complex32>,
@@ -108,27 +105,30 @@ struct Timbre {
 }
 
 impl Timbre {
-    fn new() -> Self {
+    fn new(size: usize) -> Self {
+        let coarse = size / 2;
+        let points = coarse / 2 + 1;
         Self {
-            fft: Fft::new(COARSE),
-            spectrum: vec![Complex32::default(); POINTS],
-            cepstrum: vec![0.0; COARSE],
-            flat: vec![1.0; COARSE],
-            peaks: vec![0.0; POINTS],
-            curve: vec![0.0; POINTS],
+            fft: Fft::new(coarse),
+            spectrum: vec![Complex32::default(); points],
+            cepstrum: vec![0.0; coarse],
+            flat: vec![1.0; coarse],
+            peaks: vec![0.0; points],
+            curve: vec![0.0; points],
         }
     }
 
     /// Draw the curve over a spectrum whose harmonics are `root` bins apart. What is finer than
     /// they are is pitch and not timbre.
     fn draw(&mut self, spectrum: &[Complex32], root: f32) {
+        let coarse = self.cepstrum.len();
         for (i, peak) in self.peaks.iter_mut().enumerate() {
-            let near = &spectrum[(2 * i).saturating_sub(1)..=(2 * i + 1).min(BINS - 1)];
+            let near = &spectrum[(2 * i).saturating_sub(1)..=(2 * i + 1).min(spectrum.len() - 1)];
             let loudest = near.iter().fold(1e-12_f32, |m, v| m.max(v.norm_sqr()));
             *peak = 0.5 * loudest.log2();
         }
         self.curve.copy_from_slice(&self.peaks);
-        let finest = (SIZE as f32 / root).clamp(4.0, (COARSE / 2 - 1) as f32);
+        let finest = (2.0 * coarse as f32 / root).clamp(4.0, (coarse / 2 - 1) as f32);
         for _ in 0..=ROUNDS {
             for ((to, v), peak) in self.spectrum.iter_mut().zip(&self.curve).zip(&self.peaks) {
                 *to = Complex32::new(v.max(*peak), 0.0);
@@ -136,9 +136,9 @@ impl Timbre {
             self.cepstrum
                 .copy_from_slice(self.fft.inverse(&mut self.spectrum));
             for (i, v) in self.cepstrum.iter_mut().enumerate() {
-                let fine = i.min(COARSE - i) as f32 / finest;
+                let fine = i.min(coarse - i) as f32 / finest;
                 *v *= if fine < 1.0 {
-                    (0.5 + 0.5 * (PI * fine).cos()) / COARSE as f32
+                    (0.5 + 0.5 * (PI * fine).cos()) / coarse as f32
                 } else {
                     0.0
                 };
@@ -153,8 +153,9 @@ impl Timbre {
 
     /// The level at `place`, in bins.
     fn at(&self, place: f32) -> f32 {
-        let place = (place * 0.5).clamp(0.0, (POINTS - 1) as f32);
-        let i = (place as usize).min(POINTS - 2);
+        let last = self.curve.len() - 1;
+        let place = (place * 0.5).clamp(0.0, last as f32);
+        let i = (place as usize).min(last - 1);
         self.curve[i] + (self.curve[i + 1] - self.curve[i]) * (place - i as f32)
     }
 }
@@ -176,10 +177,10 @@ struct Tone {
 
 /// Frames for which a tone is remembered: two close ones hide each other now and then.
 const MEMORY: u8 = 3;
-/// More than there can be centres of regions, with those remembered.
-const TONES: usize = 2 * BINS;
 
 pub struct Recast {
+    size: usize,
+    bins: usize,
     /// Copies of a frame's transform, under the Hann window and under its derivative.
     pub spectrum: Vec<Complex32>,
     pub derived: Vec<Complex32>,
@@ -200,24 +201,30 @@ pub struct Recast {
 }
 
 impl Recast {
+    /// For frames of `size` samples.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(size: usize) -> Self {
+        let bins = size / 2 + 1;
+        // More than there can be centres of regions, with those remembered.
+        let tones = 2 * bins;
         // Under two Hann windows four overlapping frames sum to 1.5, and not to 2.
-        let window = hann(SIZE).iter().map(|w| w * (2.0 / 1.5)).collect();
+        let window = hann(size).iter().map(|w| w * (2.0 / 1.5)).collect();
         Self {
-            spectrum: vec![Complex32::default(); BINS],
-            derived: vec![Complex32::default(); BINS],
-            timbre: Timbre::new(),
-            sine_at: vec![None; BINS],
-            tones: Vec::with_capacity(TONES),
-            were: Vec::with_capacity(TONES),
-            turns: vec![Turn::default(); BINS],
-            was: vec![Turn::default(); BINS],
+            size,
+            bins,
+            spectrum: vec![Complex32::default(); bins],
+            derived: vec![Complex32::default(); bins],
+            timbre: Timbre::new(size),
+            sine_at: vec![None; bins],
+            tones: Vec::with_capacity(tones),
+            were: Vec::with_capacity(tones),
+            turns: vec![Turn::default(); bins],
+            was: vec![Turn::default(); bins],
             late: [0.0; MAX_CURSORS],
-            fft: Fft::new(SIZE),
+            fft: Fft::new(size),
             window,
-            moved: std::array::from_fn(|_| vec![Complex32::default(); BINS]),
-            out: Default::default(),
+            moved: std::array::from_fn(|_| vec![Complex32::default(); bins]),
+            out: [0, 1].map(|_| OverlapAdd::new(size)),
         }
     }
 
@@ -263,7 +270,7 @@ impl Recast {
         while let Some(bin) = peak {
             peak = self.peak_from(bin + 1);
             // Regions meet where it is quietest between their peaks.
-            let end = peak.map_or(BINS, |next| {
+            let end = peak.map_or(self.bins, |next| {
                 let quiet = (bin + 1..next).min_by(|a, b| {
                     let power = |k: usize| self.spectrum[k].norm_sqr();
                     power(*a).total_cmp(&power(*b))
@@ -296,13 +303,13 @@ impl Recast {
                 before += power;
                 after += power * gain * gain;
                 let lands = place + by;
-                if lands > 0.0 && lands < (BINS - 1) as f32 {
+                if lands > 0.0 && lands < (self.bins - 1) as f32 {
                     let moved = Sine {
                         amp: sine.amp * spin * gain,
                         ..Sine::new((bin as f32 + by + 0.5).max(0.0) as usize, lands)
                     };
                     let (low, high) = (moved.bin.saturating_sub(REACH), moved.bin + REACH);
-                    for k in low..=high.min(BINS - 1) {
+                    for k in low..=high.min(self.bins - 1) {
                         let v = moved.amp * moved.at(k);
                         for (to, side) in self.moved.iter_mut().zip(to.gain) {
                             to[k] += v * side;
@@ -323,7 +330,7 @@ impl Recast {
                 let v = v * spin * gain;
                 let at = k as i32 + whole as i32;
                 for (at, v) in [(at, v * (1.0 - share)), (at + 1, v * -share)] {
-                    let Some(at) = usize::try_from(at).ok().filter(|at| *at < BINS) else {
+                    let Some(at) = usize::try_from(at).ok().filter(|at| *at < self.bins) else {
                         continue;
                     };
                     for (moved, side) in self.moved.iter_mut().zip(to.gain) {
@@ -350,7 +357,7 @@ impl Recast {
     /// The next bin with a sine, or else a peak.
     fn peak_from(&self, bin: usize) -> Option<usize> {
         let power = |k: usize| self.spectrum[k].norm_sqr();
-        (bin.max(2)..BINS - 2).find(|&k| {
+        (bin.max(2)..self.bins - 2).find(|&k| {
             let p = power(k);
             self.sine_at[k].is_some()
                 || p > power(k - 1) && p >= power(k + 1) && p > power(k - 2) && p > power(k + 2)
@@ -367,7 +374,7 @@ impl Recast {
     /// Keep the tones that were there and are not now, and let their phase run on.
     fn remember(&mut self) {
         for were in &self.were {
-            let is_lost = were.lost < MEMORY && self.tones.len() < TONES;
+            let is_lost = were.lost < MEMORY && self.tones.len() < self.tones.capacity();
             if is_lost && nearest(&self.tones, were.place).is_none() {
                 let turn = Turn {
                     phase: were.turn.phase + TAU * were.turn.by * SHARE,
@@ -401,15 +408,15 @@ impl Recast {
         if let Some(group) = to.group {
             let late = &mut self.late[group];
             if !std::mem::replace(&mut stepped[group], true) {
-                let period = SIZE as f32 / root;
-                *late += (to.ratio - 1.0) * HOP as f32;
+                let period = self.size as f32 / root;
+                *late += (to.ratio - 1.0) * (self.size / OVERLAP) as f32;
                 *late -= (*late / period).round() * period;
             }
             // Harmonics that drift apart turn the pulses of a voice into a blur. They are all
             // as late as the root, and each is led back to that.
             if is_harmonic(place / root) {
                 let multiple = (place / root).round();
-                let off = multiple * root * *late / SIZE as f32 - phase / TAU;
+                let off = multiple * root * *late / self.size as f32 - phase / TAU;
                 phase += 0.3 * TAU * (off - off.round());
             }
         }
@@ -428,10 +435,4 @@ fn nearest(tones: &[Tone], place: f32) -> Option<&Tone> {
         .iter()
         .min_by(|a, b| off(a).total_cmp(&off(b)))
         .filter(|t| off(t) < 0.5)
-}
-
-impl Default for Recast {
-    fn default() -> Self {
-        Self::new()
-    }
 }

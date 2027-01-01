@@ -6,8 +6,9 @@ use super::filter::{DcBlock, Glide, one_pole, soft_bound};
 use super::mod_dag::{Brain, ModPatch};
 use super::patchbay::plus;
 use super::ring::StereoDelay;
-use super::scene::{SLOTS, SPECTRAL_LATENCY, Scene, SlotScene, Structure};
+use super::scene::{SLOTS, Scene, SlotScene, Structure};
 use super::spec::{Source, Topology};
+use super::stft;
 
 /// Seconds the base parameters take to follow the user or a morph.
 const SMOOTH: f32 = 0.008;
@@ -62,7 +63,7 @@ impl Slot {
             mix: Glide::default(),
             asleep: false,
             source: Source::Main,
-            dry: StereoDelay::new(SPECTRAL_LATENCY),
+            dry: StereoDelay::new(stft::size(sr)),
         }
     }
 
@@ -111,6 +112,8 @@ impl Slot {
 /// One of the two processing graphs the plugin fades between.
 pub struct Voice {
     rate: f32,
+    /// How many samples late a spectral stage is.
+    stage: usize,
     slots: [Slot; SLOTS],
     structure: Structure,
     branch: [StereoDelay; 2],
@@ -149,10 +152,11 @@ impl Voice {
         back_dc.set(20.0, sr);
         Self {
             rate: sr / SUB_BLOCK as f32,
+            stage: stft::size(sr),
             slots: std::array::from_fn(|_| Slot::new(sr)),
             structure,
-            branch: [0, 1].map(|_| StereoDelay::new(SPECTRAL_LATENCY)),
-            wet: StereoDelay::new(SPECTRAL_LATENCY),
+            branch: [0, 1].map(|_| StereoDelay::new(stft::size(sr))),
+            wet: StereoDelay::new(stft::size(sr)),
             back: SILENCE,
             back_at: 0,
             back_gain: Glide::default(),
@@ -227,7 +231,7 @@ impl Voice {
     fn slot(&mut self, s: usize, x: &[Stereo], side: &[Stereo]) -> Block {
         let slot = &mut self.slots[s];
         let late = if self.structure.latency.spectral[s] {
-            SPECTRAL_LATENCY
+            self.stage
         } else {
             0
         };
@@ -257,7 +261,11 @@ impl Voice {
     /// Half the sum of two branches, each delayed to match the other. Two copies of the same
     /// signal come out as they went in.
     fn merge(&mut self, a: &Block, b: &Block, n: usize) -> Block {
-        let late = self.structure.latency.branch;
+        let late = self
+            .structure
+            .latency
+            .branch
+            .map(|stages| stages * self.stage);
         let mut out = SILENCE;
         for i in 0..n {
             let a = self.branch[0].tick(a[i], late[0]);
@@ -313,7 +321,7 @@ impl Voice {
                 c
             }
         };
-        let late = self.structure.latency.wet;
+        let late = self.structure.latency.wet * self.stage;
         for v in &mut out[..n] {
             *v = self.wet.tick(*v, late);
         }

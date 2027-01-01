@@ -41,7 +41,7 @@ pub const PRESETS: [Factory; 7] = [
     Factory::new(
         "RED SPIRAL",
         "A loop that shifts a little further each time.",
-        (-4.7, 7.0),
+        (-6.3, 7.1),
         red_spiral,
     ),
     Factory::new(

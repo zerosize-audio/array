@@ -108,7 +108,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "ROTOR",
         "A horn that turns in a cabinet. M1: brakes and speeds up.",
-        (-4.4, 5.1),
+        (-5.7, 5.1),
         || {
             serial([
                 chisel([[150.0, 32.0, 1.0], [1700.0, 34.0, 1.3]]).set(chisel::PHASE_MODE, 1.0),
@@ -144,7 +144,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "TREMOLO WALK",
         "Comes and goes as it wanders. M1: walks away.",
-        (-1.8, 4.9),
+        (-5.2, 4.5),
         || {
             serial([
                 tape([[0.008, 12_000.0, 1.0]]).set(tape::FEEDBACK, 0.0),

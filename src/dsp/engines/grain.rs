@@ -6,7 +6,7 @@
 
 use super::{Context, Frame, Process, Stereo};
 use crate::dsp::cursor::{Givens, Lanes};
-use crate::dsp::filter::{Glide, Ramp, sin_turns, soft_clip};
+use crate::dsp::filter::{Cutoff, Glide, Ramp, Steep, sin_turns, soft_clip};
 use crate::dsp::ring::{Ring, hermite, mix_at_cubic};
 use crate::dsp::spec::{Engine, knob::grain as k};
 
@@ -22,6 +22,11 @@ const FROZEN: f32 = SPAN + 0.1;
 const COPY: usize = 4096;
 /// Samples compared per splice candidate.
 const MATCH: usize = 64;
+/// Grains faster than this are read in smaller steps and filtered, so that what they push past
+/// the top does not fold back.
+const DENSE: f64 = 1.1;
+/// The fastest: four octaves up at a RATE of 200 %.
+const MOST: usize = 32;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Grain {
@@ -30,6 +35,9 @@ struct Grain {
     phase: f32,
     step: f32,
     rate: f64,
+    /// Reads per sample.
+    reads: usize,
+    limit: Steep,
     /// Reads the frozen loop. A grain ends on what it began on, whatever happens to FREEZE: the
     /// loop has nothing after its end, and what it was copied from is overwritten in time.
     is_held: bool,
@@ -61,6 +69,8 @@ pub struct GrainHeads {
     frozen: [Frozen; N],
     grains: [[Grain; 2]; N],
     turn: [usize; N],
+    /// By the number of reads per sample.
+    cutoffs: [Cutoff; MOST + 1],
     delay: Lanes<N>,
     rate: Lanes<N>,
     stalled: [bool; N],
@@ -87,6 +97,7 @@ impl GrainHeads {
             frozen: std::array::from_fn(|_| Frozen::new((FROZEN * sr) as usize)),
             grains: [[Grain::default(); 2]; N],
             turn: [0; N],
+            cutoffs: std::array::from_fn(|reads| Cutoff::new(0.42 / reads.max(1) as f32)),
             delay: Lanes::ZERO,
             rate: Lanes::ZERO,
             stalled: [false; N],
@@ -172,6 +183,12 @@ impl GrainHeads {
             phase: 0.0,
             step: 1.0 / self.window[i],
             rate,
+            reads: if rate.abs() > DENSE {
+                (rate.abs().ceil() as usize).min(MOST)
+            } else {
+                1
+            },
+            limit: Steep::default(),
             is_held: self.frozen[i].on,
         };
     }
@@ -312,7 +329,21 @@ impl Process for GrainHeads {
                     }
                     // Hann: two grains half a window apart sum to 1.
                     let w = sin_turns(0.5 * g.phase);
-                    v += w * w * self.read(i, g.is_held, g.pos);
+                    let heard = if g.reads > 1 {
+                        let step = g.rate / g.reads as f64;
+                        let (mut limit, cutoff) = (g.limit, &self.cutoffs[g.reads]);
+                        let mut heard = 0.0;
+                        // From behind, because ahead may be the write head.
+                        for back in (0..g.reads).rev() {
+                            let pos = g.pos - step * back as f64;
+                            heard = limit.tick(self.read(i, g.is_held, pos), cutoff);
+                        }
+                        self.grains[i][j].limit = limit;
+                        heard
+                    } else {
+                        self.read(i, g.is_held, g.pos)
+                    };
+                    v += w * w * heard;
                     let g = &mut self.grains[i][j];
                     g.pos += g.rate;
                     g.phase += g.step;
@@ -376,13 +407,10 @@ mod tests {
     fn unshifted_heads_are_plain_delays() {
         let input = noise(24_000, 4);
         let out = run(&head(0.05, 0.0), &input);
+        let input = both(&input);
         // The knob's curve puts 0 st within a hair of unity, so compare energy, not samples.
-        let err: Vec<f32> = (9600..24_000)
-            .map(|i| out[i] - input[i - 2400][0])
-            .collect();
-        let near: Vec<f32> = (9600..24_000)
-            .map(|i| out[i] - input[i - 2399][0])
-            .collect();
+        let err: Vec<f32> = (9600..24_000).map(|i| out[i] - input[i - 2400]).collect();
+        let near: Vec<f32> = (9600..24_000).map(|i| out[i] - input[i - 2399]).collect();
         assert!(
             rms(&err).min(rms(&near)) < 0.05,
             "{} {}",
@@ -427,6 +455,30 @@ mod tests {
     }
 
     #[test]
+    fn what_is_pushed_past_the_top_does_not_fold_back() {
+        // An octave up, 15 kHz would come back as 18 kHz. What is below 12 kHz still gets there.
+        for (hz, shift, comes) in [
+            (15_000.0, 12.0, false),
+            (7000.0, 24.0, false),
+            (3000.0, 12.0, true),
+        ] {
+            let out = run(&head(0.1, shift), &sine(48_000, hz, SR, 0.5));
+            let level = rms(&out[24_000..]);
+            assert_eq!(level > 0.3, comes, "{hz} Hz by {shift} st: {level}");
+            assert!(comes || level < 0.05, "{hz} Hz by {shift} st: {level}");
+        }
+    }
+
+    #[test]
+    fn echoes_at_normal_levels_come_back_clean() {
+        let mut s = head(0.05, 0.0);
+        s.knobs[k::FEEDBACK] = E.knobs()[k::FEEDBACK].map.norm(70.0);
+        let out = run(&s, &sine(96_000, 200.0, SR, 0.1));
+        let out = &out[48_000..];
+        assert!(tone(out, 600.0, 48e3) < 0.002 * tone(out, 200.0, 48e3));
+    }
+
+    #[test]
     fn reverse_plays_backwards() {
         let input = noise(96_000, 6);
         let mut s = head(0.4, 0.0);
@@ -434,6 +486,7 @@ mod tests {
         s.knobs[k::DETECT] = 0.0;
         s.knobs[k::WINDOW] = E.knobs()[k::WINDOW].map.norm(400.0);
         let out = run(&s, &input);
+        let input = both(&input);
         // A grain starts every 0.2 s; around its middle it sounds alone, reading back from
         // 0.4 s before its start.
         let (start, middle) = (48_000, 48_000 + 9600);
@@ -441,7 +494,7 @@ mod tests {
             let (mut dot, mut a, mut b) = (0.0, 0.0, 0.0);
             for j in 0..800 {
                 let y = out[middle + j];
-                let x = input[start - 19_200 - 9600 - j + lag][0];
+                let x = input[start - 19_200 - 9600 - j + lag];
                 (dot, a, b) = (dot + x * y, a + x * x, b + y * y);
             }
             dot / (a * b).sqrt()

@@ -6,8 +6,6 @@ use super::cursor::{MAX_TAPS, SlotBank, TapLanes};
 use super::spec::{Engine, KNOBS, LATER, LatencyRegime, Source, Topology};
 
 pub const SLOTS: usize = 3;
-/// The latency of every spectral stage, and the plugin's in the SPECTRAL regime.
-pub const SPECTRAL_LATENCY: usize = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -97,6 +95,8 @@ pub struct Structure {
 
 /// Which slots run their spectral form, and the delays that keep every path aligned.
 ///
+/// Delays are counted in spectral stages, each of which is late by one frame of its transform.
+///
 /// The host is promised a constant latency, so a path may hold one spectral stage only: later
 /// slots on the same path fall back to their zero-latency form (CHISEL to MIN-PHASE, LORIS to
 /// GEN), and a path without one is padded.
@@ -118,7 +118,7 @@ impl LatencyPlan {
             return Self::default();
         }
         let [a, b, c] = wants;
-        let lat = |on: bool| if on { SPECTRAL_LATENCY } else { 0 };
+        let lat = usize::from;
         let (spectral, branch, path) = match topology {
             Topology::Serial => ([a, b && !a, c && !a && !b], [0, 0], lat(a || b || c)),
             // The loop must stay short, or the feedback turns into a 43 ms echo; and one
@@ -143,8 +143,8 @@ impl LatencyPlan {
         Self {
             spectral,
             branch,
-            wet: SPECTRAL_LATENCY - path,
-            total: SPECTRAL_LATENCY,
+            wet: 1 - path,
+            total: 1,
         }
     }
 }
@@ -279,7 +279,7 @@ mod tests {
             for bits in 0..8 {
                 let wants = [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0];
                 let p = LatencyPlan::new(LatencyRegime::Spectral, topology, wants);
-                let [a, b, c] = p.spectral.map(|s| if s { SPECTRAL_LATENCY } else { 0 });
+                let [a, b, c] = p.spectral.map(usize::from);
                 let paths = match topology {
                     Topology::Serial | Topology::FeedbackLoop => vec![a + b + c],
                     Topology::CrossExcite => {
@@ -294,7 +294,7 @@ mod tests {
                 for path in paths {
                     assert_eq!(path + p.wet, p.total, "{topology:?} {wants:?}");
                 }
-                assert_eq!(p.total, SPECTRAL_LATENCY);
+                assert_eq!(p.total, 1);
                 assert!((0..3).all(|s| !p.spectral[s] || wants[s]));
             }
         }

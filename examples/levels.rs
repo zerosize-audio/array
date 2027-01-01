@@ -15,7 +15,6 @@ mod sources;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use array::dsp::Event;
-use array::dsp::scene::SPECTRAL_LATENCY;
 use array::dsp::spec::{Engine, LatencyRegime, knob};
 use array::params::GAIN;
 use array::presets::{FACTORY, Factory, trim};
@@ -115,7 +114,7 @@ fn turned(factory: &Factory, by: (f32, f32)) -> Preset {
 /// What comes out for `wet`, at the levels of `p`.
 fn mixed(p: &Preset, wet: &Audio, x: &Audio) -> Audio {
     let late = if p.regime == LatencyRegime::Spectral {
-        SPECTRAL_LATENCY
+        array::dsp::stft::size(SR)
     } else {
         0
     };

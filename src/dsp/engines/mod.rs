@@ -74,10 +74,14 @@ impl Frame {
         engine.axes()[2].map.value(self.z[i]) * self.weight[i]
     }
 
+    /// How cursor `i` couples to the channels. A cursor without a second one to balance it is
+    /// in the middle, and moves aside as that one fades in.
     #[inline]
     #[must_use]
     pub fn stereo(&self, i: usize) -> Stereo {
-        super::cursor::stereo_gains(i, self.spread[i % MAX_CURSORS])
+        let spread = self.spread[i % MAX_CURSORS];
+        let alone = if i == 0 { 1.0 - self.weight[1] } else { 0.0 };
+        super::cursor::stereo_gains(i, spread + (1.0 - spread) * alone)
     }
 
     /// Output scale for the number of cursors: uncorrelated voices keep their loudness.
@@ -223,6 +227,11 @@ pub(crate) mod testing {
         x.iter().map(|s| s[0]).collect()
     }
 
+    /// What a lone cursor hears of `x`.
+    pub fn both(x: &[Stereo]) -> Vec<f32> {
+        x.iter().map(|[l, r]| 0.5 * (l + r)).collect()
+    }
+
     pub fn rms(x: &[f32]) -> f32 {
         (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
     }
@@ -275,5 +284,34 @@ pub(crate) mod testing {
                 [v, v]
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::*;
+    use super::*;
+    use crate::dsp::scene::SlotScene;
+
+    #[test]
+    fn a_lone_cursor_is_in_the_middle_until_another_balances_it() {
+        for spread in [0.0, 0.5, 1.0] {
+            let mut s = SlotScene::new(Engine::Tape);
+            s.spread = spread;
+            let mut f = frame(&s);
+            let [l, r] = f.stereo(0);
+            assert!((l - r).abs() < 1e-6);
+            // The second fades in, and the first moves aside without a jump.
+            f.lanes = 2;
+            let mut last = f.stereo(0);
+            for step in 1..=100 {
+                f.weight[1] = step as f32 / 100.0;
+                let now = f.stereo(0);
+                assert!((now[1] - last[1]).abs() < 0.02);
+                last = now;
+            }
+            let [l, r] = f.stereo(1);
+            assert!((last[0] - r).abs() + (last[1] - l).abs() < 1e-6);
+        }
     }
 }

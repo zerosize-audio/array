@@ -13,7 +13,7 @@ use super::{Context, Frame, Process, Stereo};
 use crate::dsp::cursor::{MAX_CURSORS, SimdLanes};
 use crate::dsp::filter::{Glide, Ramp, Svf, one_pole, svf_g};
 use crate::dsp::spec::{Engine, knob::chisel as k};
-use crate::dsp::stft::{BINS, Fft, HOP, History, OverlapAdd, SIZE, hann};
+use crate::dsp::stft::{Fft, History, OVERLAP, OverlapAdd, hann, size};
 
 const N: usize = MAX_CURSORS;
 const E: Engine = Engine::Chisel;
@@ -87,6 +87,7 @@ struct MinPhase {
 
 /// The spectral form.
 struct Linear {
+    size: usize,
     fft: Fft,
     window: Vec<f32>,
     input: [History; 2],
@@ -126,7 +127,8 @@ fn semitones(hz: f32) -> f32 {
 impl Chisel {
     #[must_use]
     pub fn new(sr: f32) -> Self {
-        let bins = || vec![Complex32::default(); BINS];
+        let size = size(sr);
+        let bins = || vec![Complex32::default(); size / 2 + 1];
         Self {
             sr,
             bands: [Band::default(); N],
@@ -141,16 +143,17 @@ impl Chisel {
             env_rate: one_pole(0.012, sr),
             min: MinPhase::default(),
             linear: Linear {
-                fft: Fft::new(SIZE),
-                window: hann(SIZE).into_iter().map(f32::sqrt).collect(),
-                input: [History::default(), History::default()],
-                side: History::default(),
-                output: [OverlapAdd::default(), OverlapAdd::default()],
+                size,
+                fft: Fft::new(size),
+                window: hann(size).into_iter().map(f32::sqrt).collect(),
+                input: [0, 1].map(|_| History::new(size)),
+                side: History::new(size),
+                output: [0, 1].map(|_| OverlapAdd::new(size)),
                 x: [bins(), bins()],
                 s: bins(),
                 y: [bins(), bins()],
-                pitch: (0..BINS)
-                    .map(|b| semitones(b as f32 * sr / SIZE as f32))
+                pitch: (0..=size / 2)
+                    .map(|b| semitones(b as f32 * sr / size as f32))
                     .collect(),
                 fill: 0,
                 frames: 0,
@@ -298,7 +301,7 @@ impl Chisel {
         }
         let dry = self.dry.now;
         for c in 0..2 {
-            for bin in 0..BINS {
+            for bin in 0..self.linear.pitch.len() {
                 self.linear.y[c][bin] = self.linear.x[c][bin] * dry;
             }
         }
@@ -318,20 +321,20 @@ impl Chisel {
                     })
                     .sum();
                 // Parseval, for a square-root Hann window (mean square 1/2).
-                let rms = (4.0 * power).sqrt() / SIZE as f32;
+                let rms = (4.0 * power).sqrt() / self.linear.size as f32;
                 gain *= envelope_gain(rms, self.env_amount[i]);
             }
             let [gl, gr] = self.stereo[i];
             let flip = self.flip[i];
             // Twice the centre bin: a bin `b` mirrors to `mirror - b`.
-            let hz = self.sr / SIZE as f32;
+            let hz = self.sr / self.linear.size as f32;
             let mirror = ((b.low.max(hz) + b.high.min(self.sr * 0.5)) / hz).round() as usize;
             for bin in from..to {
                 let l = &self.linear;
                 let mut v = l.x[0][bin] * gl + l.x[1][bin] * gr;
                 if flip > 0.0 {
                     let other = mirror.wrapping_sub(bin);
-                    let flipped = if other < BINS {
+                    let flipped = if other < l.pitch.len() {
                         // Moving a bin changes how far its phase must turn per hop. A quarter
                         // window hop makes that a multiple of 90 degrees.
                         let w = l.x[0][other] * gl + l.x[1][other] * gr;
@@ -357,10 +360,11 @@ impl Chisel {
     /// The bins a band can touch.
     fn reach(&self, b: &Band) -> (usize, usize) {
         let wide = (self.slope / 12.0).exp2();
-        let bin = SIZE as f32 / self.sr;
+        let bin = self.linear.size as f32 / self.sr;
         let from = (b.low / wide * bin) as usize;
         let to = (b.high * wide * bin) as usize + 2;
-        (from.min(BINS), to.min(BINS))
+        let bins = self.linear.pitch.len();
+        (from.min(bins), to.min(bins))
     }
 }
 
@@ -501,7 +505,7 @@ impl Process for Chisel {
             l.input[1].push(x[1]);
             l.side.push(0.5 * (s[0] + s[1]));
             l.fill += 1;
-            if l.fill == HOP {
+            if l.fill == l.size / OVERLAP {
                 l.fill = 0;
                 self.spectral_frame();
             }

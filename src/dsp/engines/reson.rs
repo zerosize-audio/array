@@ -13,7 +13,7 @@ use std::f32::consts::{LN_10, TAU};
 
 use super::{Context, Frame, Process, Stereo};
 use crate::dsp::cursor::{Givens, MAX_CURSORS, SUB_BLOCK, SimdLanes};
-use crate::dsp::filter::{Glide, Ramp, one_pole, soft_bound};
+use crate::dsp::filter::{DcBlock, Glide, Ramp, one_pole, soft_bound};
 use crate::dsp::ring::Ring;
 use crate::dsp::spec::{Engine, knob::reson as k};
 
@@ -156,6 +156,8 @@ pub struct Reson {
     sr: f32,
     lines: LaneRing,
     input: [Ring; 2],
+    /// A loop that hardly loses anything piles up whatever is steady in the input.
+    dc: DcBlock,
     loops: Loops,
     stereo: [Stereo; N],
     phase: Glide,
@@ -179,10 +181,13 @@ impl Reson {
     pub fn new(sr: f32) -> Self {
         // One and a half periods of the lowest note, for the pickup half a period behind.
         let longest = (1.5 * sr / MIN_HZ) as usize + 8;
+        let mut dc = DcBlock::default();
+        dc.set(5.0, sr);
         Self {
             sr,
             lines: LaneRing::new(longest),
             input: [0, 1].map(|_| Ring::new((0.26 * sr) as usize + 8)),
+            dc,
             loops: Loops::default(),
             stereo: [[1.0, 0.0]; N],
             phase: Glide::default(),
@@ -209,6 +214,7 @@ impl Process for Reson {
     fn reset(&mut self) {
         self.lines.written = 0;
         self.input.iter_mut().for_each(Ring::reset);
+        self.dc.reset();
         self.loops = Loops::default();
         self.energy = SimdLanes::ZERO;
         self.gate = 0.0;
@@ -299,6 +305,7 @@ impl Process for Reson {
                 }
                 _ => main[t],
             };
+            let excite = self.dc.tick(excite);
             for c in 0..2 {
                 self.input[c].push(excite[c]);
             }
@@ -580,5 +587,15 @@ mod tests {
         let out = ring(&s, 48_000.0, 0.3);
         let first = out.iter().position(|v| v.abs() > 1e-3).expect("sound");
         assert!((4800..5000).contains(&first), "{first}");
+    }
+
+    #[test]
+    fn a_steady_offset_does_not_pile_up() {
+        let s = string(220.0, 20.0, 0.0, 0.0);
+        let input = vec![[0.02; 2]; 192_000];
+        let out = render(&mut Reson::new(48e3), &frame(&s), &context(48e3), &input);
+        let end = &left(&out)[144_000..];
+        let mean = end.iter().sum::<f32>() / end.len() as f32;
+        assert!(mean.abs() < 0.05, "{mean}");
     }
 }

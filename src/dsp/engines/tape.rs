@@ -6,7 +6,7 @@
 
 use super::{Context, Frame, Process, Stereo};
 use crate::dsp::cursor::{Givens, MAX_TAPS, TapLanes};
-use crate::dsp::filter::{Glide, Ramp, Svf, one_pole, soft_clip, svf_g};
+use crate::dsp::filter::{Cutoff, Glide, Ramp, Steep, Svf, one_pole, soft_clip, svf_g};
 use crate::dsp::ring::{CAPTURE_SECONDS, Ring, mix_at_cubic};
 use crate::dsp::spec::{Engine, knob::tape as k};
 
@@ -14,6 +14,9 @@ const N: usize = MAX_TAPS;
 const E: Engine = Engine::Tape;
 /// How long a tap takes to follow its cursor when it repitches.
 const SLEW: f32 = 0.08;
+/// The input is filtered fully below the first of these speeds and not at all above the second:
+/// there is hardly anything to fold back, and SPEED may wobble around 1x.
+const FILTERED: [f32; 2] = [0.85, 0.92];
 
 pub struct Tape {
     sr: f32,
@@ -21,6 +24,10 @@ pub struct Tape {
     /// Where the write head is, in cells.
     head: f64,
     last: Stereo,
+    /// Takes out what the strip cannot hold at a low speed.
+    limit: [Steep; 2],
+    cutoff: Cutoff,
+    filtered: Glide,
     speed: Glide,
     /// Delay of every tap in cells: where it should be, and where it is while it slews.
     target: TapLanes,
@@ -54,6 +61,9 @@ impl Tape {
             strip: [0, 1].map(|_| Ring::new((CAPTURE_SECONDS * sr) as usize + 64)),
             head: 0.0,
             last: [0.0; 2],
+            limit: Default::default(),
+            cutoff: Cutoff::new(0.42),
+            filtered: Glide::default(),
             speed: Glide::default(),
             target: TapLanes::ZERO,
             delay: TapLanes::ZERO,
@@ -112,6 +122,7 @@ impl Process for Tape {
         self.strip.iter_mut().for_each(Ring::reset);
         self.head = 0.0;
         self.last = [0.0; 2];
+        self.limit = Default::default();
         self.back = [0.0; 2];
         self.filters = Svf::default();
         self.fade = 0.0;
@@ -120,7 +131,12 @@ impl Process for Tape {
 
     fn control(&mut self, f: &Frame, _: &Context) {
         let axes = E.axes();
-        self.speed.aim(f.knob(E, k::SPEED), self.fresh);
+        let speed = f.knob(E, k::SPEED);
+        self.speed.aim(speed, self.fresh);
+        self.cutoff = Cutoff::new(0.42 * speed.min(1.0));
+        let [full, none] = FILTERED;
+        let share = ((none - speed) / (none - full)).clamp(0.0, 1.0);
+        self.filtered.aim(share, self.fresh);
         let was_fading = self.fade_len > 0.0;
         self.fade_len = f.knob(E, k::FADE) * 0.001 * self.sr;
         if self.fade_len < 16.0 {
@@ -173,7 +189,13 @@ impl Process for Tape {
         let n = self.lanes;
         for (x, out) in main.iter().zip(out) {
             let speed = self.speed.tick();
-            self.record([x[0] + self.back[0], x[1] + self.back[1]], f64::from(speed));
+            let mut x = [x[0] + self.back[0], x[1] + self.back[1]];
+            let share = self.filtered.tick();
+            for (x, limit) in x.iter_mut().zip(&mut self.limit) {
+                // It always listens, so that it can fade in at any time.
+                *x += (limit.tick(*x, &self.cutoff) - *x) * share;
+            }
+            self.record(x, f64::from(speed));
 
             let mut tap = TapLanes::ZERO;
             if self.fade_len > 0.0 {
@@ -261,11 +283,36 @@ mod tests {
             let mut s = tap(0.1);
             set(&mut s, k::FADE, fade);
             let out = render(&mut Tape::new(SR), &frame(&s), &context(SR), &input);
+            let input = both(&input);
             for i in 5000..20_000 {
-                let d = (out[i][0] - input[i - 4800][0]).abs();
+                let d = (out[i][0] - input[i - 4800]).abs();
                 assert!(d < 0.02, "fade {fade}, sample {i}: off by {d}");
             }
         }
+    }
+
+    #[test]
+    fn a_slow_tape_drops_what_it_cannot_hold() {
+        // At half speed the strip ends at 12 kHz: 15 kHz would come back as 9 kHz.
+        let mut s = tap(0.1);
+        set(&mut s, k::SPEED, 0.5);
+        let level = |hz: f32| {
+            let input = sine(48_000, hz, SR, 0.5);
+            let out = render(&mut Tape::new(SR), &frame(&s), &context(SR), &input);
+            rms(&left(&out)[24_000..])
+        };
+        assert!(level(15_000.0) < 0.03);
+        assert!(level(3000.0) > 0.3);
+    }
+
+    #[test]
+    fn echoes_at_normal_levels_come_back_clean() {
+        let mut s = tap(0.05);
+        set(&mut s, k::FEEDBACK, 70.0);
+        let input = sine(96_000, 200.0, SR, 0.1);
+        let out = render(&mut Tape::new(SR), &frame(&s), &context(SR), &input);
+        let out = &left(&out)[48_000..];
+        assert!(tone(out, 600.0, 48e3) < 0.002 * tone(out, 200.0, 48e3));
     }
 
     #[test]

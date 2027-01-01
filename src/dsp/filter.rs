@@ -142,11 +142,55 @@ pub fn soft_bound(v: f32) -> f32 {
     (a.min(1.0) + over / (1.0 + over)).copysign(v)
 }
 
-/// The feedback saturator of the delay engines: `x / (1 + |x|)`.
+/// What the delay engines feed back: transparent up to ±0.5, then bends toward ±1. Echoes at
+/// normal levels stay clean however often they come round, and a loop above 100 % stays bounded.
 #[inline(always)]
 #[must_use]
 pub fn soft_clip(v: f32) -> f32 {
-    v / (1.0 + v.abs())
+    0.5 * soft_bound(2.0 * v)
+}
+
+/// Two-pole sections of a [`Steep`] low-pass.
+const SECTIONS: usize = 4;
+
+/// Coefficients of an eighth-order Butterworth low-pass, which keeps what is above a rate from
+/// folding back when that rate drops.
+#[derive(Clone, Copy, Debug)]
+pub struct Cutoff([[f32; 3]; SECTIONS]);
+
+impl Cutoff {
+    /// `hz` as a share of the sample rate, below 0.5.
+    #[must_use]
+    pub fn new(hz: f32) -> Self {
+        let k = (std::f32::consts::PI * hz).tan();
+        Self(std::array::from_fn(|i| {
+            let damp = 2.0 * (TAU * (2 * i + 1) as f32 / (8 * SECTIONS) as f32).cos();
+            let n = 1.0 / (1.0 + k * (damp + k));
+            [
+                k * k * n,
+                2.0 * (k * k - 1.0) * n,
+                (1.0 - k * (damp - k)) * n,
+            ]
+        }))
+    }
+}
+
+/// The memory of such a low-pass.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Steep([[f32; 2]; SECTIONS]);
+
+impl Steep {
+    #[inline(always)]
+    pub fn tick(&mut self, x: f32, at: &Cutoff) -> f32 {
+        let mut v = x;
+        for (z, [b, a1, a2]) in self.0.iter_mut().zip(at.0) {
+            let y = b * v + z[0];
+            z[0] = 2.0 * b * v - a1 * y + z[1];
+            z[1] = b * v - a2 * y;
+            v = y;
+        }
+        v
+    }
 }
 
 /// The largest whole number up to `v`, which must be within ±2^22. Unlike `f32::floor` it is no

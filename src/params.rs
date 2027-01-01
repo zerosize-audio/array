@@ -274,7 +274,8 @@ impl ArrayParams {
     /// The latency in frames, with what XMOD adds. For the editor.
     #[must_use]
     pub fn latency(&self) -> usize {
-        crate::dsp::Processor::latency(self.regime.value()) + self.xmod.wait() as usize
+        crate::dsp::Processor::latency(self.regime.value(), self.shared.sample_rate())
+            + self.xmod.wait() as usize
     }
 
     /// Everything the processor needs for a block. Allocation-free.

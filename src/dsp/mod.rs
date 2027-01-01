@@ -18,6 +18,7 @@ pub mod spec;
 pub mod stft;
 pub mod topology;
 
+use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use cursor::{SUB_BLOCK, SimdLanes, TapLanes};
@@ -27,12 +28,14 @@ use filter::{Glide, sin_turns};
 use mod_dag::{Brain, MODS, ModPatch, Origin, Performance};
 use patchbay::{Heard, Input, Patchbay, plus};
 use ring::{SharedRing, StereoDelay};
-use scene::{SLOTS, SPECTRAL_LATENCY, Scene, blend, smoothstep};
+use scene::{SLOTS, Scene, blend, smoothstep};
 use spec::{LatencyRegime, Source};
 use topology::{Inputs, Voice};
 
 /// GRID cells.
 pub const CELLS: usize = 16;
+/// Seconds in which the end of a captured loop fades into its beginning.
+const SEAM: f32 = 0.01;
 /// Crossfade when an engine or topology is changed by hand.
 const QUICK_FADE: f32 = 0.03;
 /// A crossfade another change is waiting for ends this fast.
@@ -270,7 +273,7 @@ impl Processor {
             last: None,
             brain: Brain::new(sr),
             extract: Extract::new(sr),
-            dry: StereoDelay::new(SPECTRAL_LATENCY),
+            dry: StereoDelay::new(stft::size(sr)),
             totals: [0; 2],
             mix: Glide::default(),
             gain: Glide::default(),
@@ -308,12 +311,12 @@ impl Processor {
         self.fired = [false; MODS];
     }
 
-    /// The latency the host must be told in `regime`.
+    /// The latency the host must be told in `regime` at `sr`.
     #[must_use]
-    pub fn latency(regime: LatencyRegime) -> usize {
+    pub fn latency(regime: LatencyRegime, sr: f32) -> usize {
         match regime {
             LatencyRegime::Realtime => 0,
-            LatencyRegime::Spectral => SPECTRAL_LATENCY,
+            LatencyRegime::Spectral => stft::size(sr),
         }
     }
 
@@ -458,7 +461,7 @@ impl Processor {
             }
             self.active ^= 1;
             self.voices[self.active].load(structure);
-            self.totals[self.active] = structure.latency.total;
+            self.totals[self.active] = structure.latency.total * stft::size(self.sr);
             let seconds = std::mem::replace(&mut self.fade_seconds, QUICK_FADE);
             self.fade = Some(Fade {
                 t: 0.0,
@@ -526,13 +529,24 @@ impl Processor {
             out.fill([0.0; 2]);
             return;
         }
+        // Its end fades into its beginning, which would click if they just met.
+        let fade = ((SEAM * ring.sample_rate()) as usize).min(len / 4);
+        let period = len - fade;
+        let read = |i: usize, t: f32| {
+            let (a, b) = (ring.back(len - i), ring.back(len - (i + 1).min(len - 1)));
+            [0, 1].map(|c| a[c] + (b[c] - a[c]) * t)
+        };
         let step = f64::from(ring.sample_rate() / self.sr);
         for out in out {
-            self.play_at %= len as f64;
+            self.play_at %= period as f64;
             let i = self.play_at as usize;
             let t = self.play_at.fract() as f32;
-            let (a, b) = (ring.back(len - i), ring.back(len - (i + 1) % len));
-            *out = [0, 1].map(|c| a[c] + (b[c] - a[c]) * t);
+            *out = read(i, t);
+            if i < fade {
+                let (new, old) = (FRAC_PI_2 * (i as f32 + t) / fade as f32).sin_cos();
+                let end = read(period + i, t);
+                *out = [0, 1].map(|c| out[c] * new + end[c] * old);
+            }
             self.play_at += step;
         }
     }

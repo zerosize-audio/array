@@ -145,7 +145,7 @@ Everything the audio thread needs is allocated before processing starts. The lat
 ## Where it differs from the design document
 
 - It uses [nice-plug](https://crates.io/crates/nice-plug), the maintained successor of nih-plug, because the current zerosize-ui is built for it.
-- A path has one spectral stage. In the 2048-sample regime the first slot of a path that wants it gets it, and later ones use their direct form. The feedback loop and the B side of CROSS never do.
+- A path has one spectral stage. In the SPECTRAL regime, which is 2048 samples late at 48 kHz and as many milliseconds at higher rates, the first slot of a path that wants it gets it, and later ones use their direct form. The feedback loop and the B side of CROSS never do.
 - CHISEL's Slope and Flip apply to the linear-phase form only.
 - After a crossfade the outgoing voice stops when the fade ends. It does not ring on to -96 dB.
 - The capture leaves through a file dialog. The editor's windowing layer cannot start a drag to the host.

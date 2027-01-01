@@ -1,12 +1,22 @@
-//! The 2048-point transform behind the spectral engines.
+//! The transform behind the spectral engines.
 
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex, num_complex::Complex32};
 use std::f32::consts::TAU;
 use std::sync::Arc;
 
-pub const SIZE: usize = 2048;
-pub const HOP: usize = SIZE / 4;
-pub const BINS: usize = SIZE / 2 + 1;
+/// How many frames overlap.
+pub const OVERLAP: usize = 4;
+
+/// The length of a frame: 2048 samples up to 64 kHz, and more above. It has to last as long at
+/// every rate, or low tones would run into each other at the high ones.
+#[must_use]
+pub fn size(sr: f32) -> usize {
+    match sr {
+        ..=64e3 => 2048,
+        ..=128e3 => 4096,
+        _ => 8192,
+    }
+}
 
 /// A forward and inverse real transform with its scratch memory: no call allocates.
 pub struct Fft {
@@ -70,22 +80,21 @@ pub fn hann(size: usize) -> Vec<f32> {
         .collect()
 }
 
-/// The last `SIZE` samples of a mono stream.
+/// The last frame of a mono stream.
 pub struct History {
-    buf: Box<[f32; SIZE]>,
+    buf: Vec<f32>,
     pos: usize,
 }
 
-impl Default for History {
-    fn default() -> Self {
+impl History {
+    #[must_use]
+    pub fn new(size: usize) -> Self {
         Self {
-            buf: Box::new([0.0; SIZE]),
+            buf: vec![0.0; size],
             pos: 0,
         }
     }
-}
 
-impl History {
     pub fn reset(&mut self) {
         self.buf.fill(0.0);
     }
@@ -93,7 +102,7 @@ impl History {
     #[inline(always)]
     pub fn push(&mut self, v: f32) {
         self.buf[self.pos] = v;
-        self.pos = (self.pos + 1) % SIZE;
+        self.pos = after(self.pos, self.buf.len());
     }
 
     /// Oldest first.
@@ -103,22 +112,21 @@ impl History {
     }
 }
 
-/// Weighted overlap-add output. Audio comes out exactly [`SIZE`] samples after it went in.
+/// Weighted overlap-add output. Audio comes out exactly one frame after it went in.
 pub struct OverlapAdd {
-    acc: Box<[f32; SIZE]>,
+    acc: Vec<f32>,
     pos: usize,
 }
 
-impl Default for OverlapAdd {
-    fn default() -> Self {
+impl OverlapAdd {
+    #[must_use]
+    pub fn new(size: usize) -> Self {
         Self {
-            acc: Box::new([0.0; SIZE]),
+            acc: vec![0.0; size],
             pos: 0,
         }
     }
-}
 
-impl OverlapAdd {
     pub fn reset(&mut self) {
         self.acc.fill(0.0);
     }
@@ -126,16 +134,23 @@ impl OverlapAdd {
     #[inline(always)]
     pub fn pop(&mut self) -> f32 {
         let v = std::mem::take(&mut self.acc[self.pos]);
-        self.pos = (self.pos + 1) % SIZE;
+        self.pos = after(self.pos, self.acc.len());
         v
     }
 
     /// Add an unscaled inverse transform. With a square-root Hann window on both sides, four
     /// overlapping frames sum to 2.
     pub fn add(&mut self, frame: &[f32], window: &[f32]) {
-        const SCALE: f32 = 0.5 / SIZE as f32;
-        for (i, (x, w)) in frame.iter().zip(window).enumerate() {
-            self.acc[(self.pos + i) % SIZE] += x * w * SCALE;
+        let scale = 0.5 / self.acc.len() as f32;
+        let (newer, older) = self.acc.split_at_mut(self.pos);
+        for ((acc, x), w) in older.iter_mut().chain(newer).zip(frame).zip(window) {
+            *acc += x * w * scale;
         }
     }
+}
+
+/// The place after `pos` in a ring of `len`.
+#[inline(always)]
+fn after(pos: usize, len: usize) -> usize {
+    if pos + 1 == len { 0 } else { pos + 1 }
 }

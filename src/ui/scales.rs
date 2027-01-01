@@ -154,6 +154,32 @@ pub fn distribute(bank: &mut SlotBank, engine: Engine, how: Spread, tones: &Tone
     }
 }
 
+/// Where a cursor of LORIS that nobody moved rests in GEN and in MORPH. In MORPH the middle
+/// leaves the sound as it is, and the place from GEN would make it lower and much quieter.
+fn rest(mode: usize) -> [f32; 2] {
+    if mode == 1 {
+        [0.5; 2]
+    } else {
+        let [x, y, _] = Engine::Loris.axes();
+        [x.default, y.default]
+    }
+}
+
+/// LORIS goes `from` one mode `to` another: what still rests moves to where it rests there.
+pub fn change_mode(bank: &mut SlotBank, from: usize, to: usize) {
+    let (old, new) = (rest(from), rest(to));
+    for (axis, (old, new)) in [&mut bank.x, &mut bank.y]
+        .into_iter()
+        .zip(old.into_iter().zip(new))
+    {
+        for v in &mut axis.0 {
+            if (*v - old).abs() < 1e-6 {
+                *v = new;
+            }
+        }
+    }
+}
+
 /// Move every cursor towards a random place, by `amount`.
 pub fn scatter(bank: &mut SlotBank, engine: Engine, amount: f32, tones: &Tones, rng: &mut Rng) {
     for i in 0..bank.active_count {
@@ -171,6 +197,18 @@ pub fn scatter(bank: &mut SlotBank, engine: Engine, amount: f32, tones: &Tones, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cursor_at_rest_leaves_the_sound_alone_in_morph() {
+        let start = crate::dsp::scene::SlotScene::new(Engine::Loris).bank;
+        let mut bank = start;
+        bank.y.0[1] = 0.8;
+        change_mode(&mut bank, 0, 1);
+        assert_eq!([bank.x.0[0], bank.y.0[0], bank.y.0[1]], [0.5, 0.5, 0.8]);
+        change_mode(&mut bank, 1, 0);
+        bank.y.0[1] = start.y.0[1];
+        assert_eq!(bank, start);
+    }
 
     fn note(hz: f32) -> f32 {
         69.0 + 12.0 * (hz / 440.0).log2()

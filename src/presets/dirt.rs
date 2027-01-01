@@ -23,7 +23,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "HARD CREASE",
         "Folds the wave many times over. M1: once more.",
-        (-7.0, 2.1),
+        (-7.0, 0.9),
         || {
             serial([
                 space([[0.0, 0.0, 1.4]]).set(space::FOLD, 62.0),
@@ -38,7 +38,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "LEANING TUBE",
         "Bends one side of the wave only. M1: leans further.",
-        (-8.0, 5.2),
+        (-7.8, 4.9),
         || {
             serial([
                 space([[0.0, 0.0, 1.3]])
@@ -103,7 +103,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "LOW GROWL",
         "An animal under the floor. M1: it wakes up.",
-        (-9.5, 5.8),
+        (-8.4, 4.8),
         || {
             serial([
                 grain([[0.02, -12.0, 1.2]])
@@ -125,7 +125,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "LOST STATION",
         "Radio from far away, fading in and out. M1: loses the signal.",
-        (-6.4, 4.5),
+        (-5.9, 4.5),
         || {
             serial([
                 chisel([[1300.0, 22.0, 1.5]])
@@ -145,7 +145,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "OCTAVE DIRT",
         "One octave up and one down, crushed together. M1: crushes.",
-        (-11.3, 5.9),
+        (-9.5, 5.1),
         || {
             serial([
                 grain([[0.016, 12.0, 0.9], [0.016, -12.0, 1.1]])

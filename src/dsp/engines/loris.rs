@@ -21,7 +21,7 @@ use crate::dsp::cursor::{Lanes, MAX_CURSORS, Rng, SUB_BLOCK, SimdLanes, stereo_g
 use crate::dsp::filter::{Glide, Ramp, Svf, floor, one_pole, sin_turns, svf_g};
 use crate::dsp::recast::{Move, REACH, Recast, Sine, is_harmonic};
 use crate::dsp::spec::{Engine, knob::loris as k};
-use crate::dsp::stft::{BINS, Fft, HOP, History, SIZE, hann};
+use crate::dsp::stft::{Fft, History, OVERLAP, hann, size};
 
 const N: usize = MAX_CURSORS;
 const E: Engine = Engine::Loris;
@@ -78,8 +78,8 @@ impl Partials {
 }
 
 /// From a bin's magnitude to a sine's amplitude: a Hann window halves it, a real transform splits
-/// it again.
-const SCALE: f32 = 4.0 / SIZE as f32;
+/// it again. To be divided by the size.
+const SCALE: f32 = 4.0;
 /// The least peaks to look at, however few partials play.
 const SEEN: usize = 32;
 /// Rounds of measuring close partials against each other.
@@ -87,6 +87,7 @@ const SWEEPS: usize = 3;
 
 /// Finds the strongest partials of a stream and keeps each on its lane while it lasts.
 struct Tracker {
+    size: usize,
     history: History,
     spectrum: Vec<Complex32>,
     /// The same frame under the window's derivative: its ratio to `spectrum` tells how far a
@@ -107,12 +108,14 @@ struct Tracker {
 }
 
 impl Tracker {
-    fn new() -> Self {
+    fn new(size: usize) -> Self {
+        let bins = size / 2 + 1;
         Self {
-            history: History::default(),
-            spectrum: vec![Complex32::default(); BINS],
-            derived: vec![Complex32::default(); BINS],
-            power: vec![0.0; BINS],
+            size,
+            history: History::new(size),
+            spectrum: vec![Complex32::default(); bins],
+            derived: vec![Complex32::default(); bins],
+            power: vec![0.0; bins],
             now: Partials::default(),
             order: std::array::from_fn(|i| i),
             sounding: 0,
@@ -173,7 +176,7 @@ impl Tracker {
     /// Add a sine to both spectra, or take it away.
     fn add(&mut self, sine: Sine) {
         let first = sine.bin.saturating_sub(REACH);
-        for k in first..=(sine.bin + REACH).min(BINS - 1) {
+        for k in first..=(sine.bin + REACH).min(self.spectrum.len() - 1) {
             let v = sine.amp * sine.at(k);
             self.spectrum[k] += v;
             // Under the window's derivative: the same, times `i` and the distance.
@@ -187,7 +190,7 @@ impl Tracker {
     fn fit(&self, bin: usize) -> (Sine, f32, f32) {
         let mut sine = Sine::new(bin, bin as f32 + self.offset(bin));
         let (mut dot, mut shape, mut power) = (Complex32::default(), 0.0, 0.0);
-        for k in bin - 2..=(bin + 2).min(BINS - 1) {
+        for k in bin - 2..=(bin + 2).min(self.spectrum.len() - 1) {
             let w = sine.at(k);
             dot += self.spectrum[k] * w;
             shape += w * w;
@@ -213,8 +216,8 @@ impl Tracker {
                 sines[i] = sine;
                 let rest = 1.0 - sine.amp.norm_sqr() * shape / power.max(f32::MIN_POSITIVE);
                 out[i] = [
-                    sine.place * sr / SIZE as f32,
-                    (power / shape).sqrt() * SCALE,
+                    sine.place * sr / self.size as f32,
+                    (power / shape).sqrt() * SCALE / self.size as f32,
                     rest.clamp(0.0, 1.0),
                 ];
             }
@@ -352,7 +355,7 @@ impl Tracker {
         self.stray = Lanes::splat(1.0);
         let mut fresh = [[0.0; 3]; MAX_PARTIALS];
         let mut unmatched = 0;
-        let audible = (FLOOR * SIZE as f32 / 4.0).powi(2);
+        let audible = (FLOOR * self.size as f32 / SCALE).powi(2);
         let found = peaks[..found].partition_point(|p| p.0 >= audible);
         let partials = self.resolve(&peaks[..found], sr);
         let real = partials[..found].iter().filter(|p| p[1] > 0.0);
@@ -361,7 +364,7 @@ impl Tracker {
             if let Some(lane) = lane {
                 // One frame cannot tell noise from an attack, a decay or a close neighbour:
                 // all of them bend the lobe. Two can, because only noise wanders.
-                let bins = (hz - self.now.hz[lane]).abs() * SIZE as f32 / sr;
+                let bins = (hz - self.now.hz[lane]).abs() * self.size as f32 / sr;
                 self.stray[lane] = ((bins - 0.1) / 0.4).clamp(0.0, 1.0);
                 // What does not fit a steady tone belongs to something else.
                 amp *= (1.0 - noise * (1.0 - self.stray[lane])).sqrt();
@@ -523,6 +526,8 @@ impl Timbre {
 
 /// The analysis half of MORPH.
 struct Analysis {
+    /// Samples from one frame to the next.
+    hop: usize,
     fft: Fft,
     window: Vec<f32>,
     derivative: Vec<f32>,
@@ -544,15 +549,16 @@ struct Analysis {
 }
 
 impl Analysis {
-    fn new() -> Self {
+    fn new(size: usize) -> Self {
         Self {
-            fft: Fft::new(SIZE),
-            window: hann(SIZE),
-            derivative: (0..SIZE)
-                .map(|i| 0.5 * (TAU * i as f32 / SIZE as f32).sin())
+            hop: size / OVERLAP,
+            fft: Fft::new(size),
+            window: hann(size),
+            derivative: (0..size)
+                .map(|i| 0.5 * (TAU * i as f32 / size as f32).sin())
                 .collect(),
-            main: Tracker::new(),
-            side: Tracker::new(),
+            main: Tracker::new(size),
+            side: Tracker::new(size),
             fill: 0,
             found: Partials::default(),
             rank: Lanes::splat(1.0),
@@ -576,7 +582,7 @@ impl Analysis {
 
     /// A frame is complete: find its partials, and head for those of the frame before.
     /// `copy` gets the transform of the main input.
-    fn hop(&mut self, wish: &Wish, sr: f32, mut copy: Option<&mut Recast>) {
+    fn advance(&mut self, wish: &Wish, sr: f32, mut copy: Option<&mut Recast>) {
         let before = self.main.now.amp;
         for (tracker, ringing) in [
             (&mut self.main, &self.found.amp),
@@ -620,7 +626,7 @@ impl Analysis {
             next.put(m, [between(hm, hs), mix(am, asd), noise]);
             rank[m] = between(hm / mine.root, hs / other.root);
         }
-        self.settle(&next, &rank, &before, wish, HOP as f32 / sr);
+        self.settle(&next, &rank, &before, wish, self.hop as f32 / sr);
         self.shape(wish);
     }
 
@@ -954,8 +960,8 @@ impl Loris {
             ring: 0.0,
             last_x: Lanes::ZERO,
             levels: Lanes::ZERO,
-            analysis: Box::new(Analysis::new()),
-            recast: Box::default(),
+            analysis: Box::new(Analysis::new(size(sr))),
+            recast: Box::new(Recast::new(size(sr))),
             whole: 0.0,
             whole_gain: Glide::default(),
             frames: 0,
@@ -1025,7 +1031,7 @@ impl Loris {
     /// Move the newest frame of the main input as the cursors, STRETCH and KEEP ask.
     fn move_whole(&mut self, f: &Frame, wish: &Wish) {
         let heard = &self.analysis.main;
-        let to_hz = self.sr / SIZE as f32;
+        let to_hz = self.sr / size(self.sr) as f32;
         let sounding = &heard.order[..heard.sounding.max(1)];
         let loudest = heard.now.amp.0.iter().copied().fold(FLOOR, f32::max);
         let is_shared = f.step(E, k::PARTIALS) > 0;
@@ -1065,7 +1071,12 @@ impl Loris {
                     group: in_step.then_some(cursor),
                     ratio: ((f.x[cursor] - 0.5) * 4.0).exp2() * stretch,
                     read: (f.lane_knob(E, k::FORMANT, cursor) / -12.0).exp2(),
-                    gain: stereo_gains(lane, f.spread[cursor]).map(|side| side * gain),
+                    gain: if is_shared {
+                        stereo_gains(lane, f.spread[cursor])
+                    } else {
+                        f.stereo(lane)
+                    }
+                    .map(|side| side * gain),
                 }
             },
         );
@@ -1076,10 +1087,10 @@ impl Loris {
         let step = if self.fresh {
             1.0
         } else {
-            SUB_BLOCK as f32 / HOP as f32
+            SUB_BLOCK as f32 / self.analysis.hop as f32
         };
         // At first it is made of too few frames, unless the input starts with it.
-        let is_ready = self.fresh || self.frames >= SIZE / HOP;
+        let is_ready = self.fresh || self.frames >= OVERLAP;
         let to = if moves_whole && is_ready { 1.0 } else { 0.0 };
         self.whole += (to - self.whole).clamp(-step, step);
         self.whole_gain.aim(self.whole, self.fresh);
@@ -1096,7 +1107,7 @@ impl Loris {
         let (from, to) = (&self.analysis.leaving, &self.analysis.heading);
         // Where the partials are at the end of this sub-block, on the way from one frame's to
         // the next one's.
-        let t = ((self.analysis.fill + SUB_BLOCK) as f32 / HOP as f32).min(1.0);
+        let t = ((self.analysis.fill + SUB_BLOCK) as f32 / self.analysis.hop as f32).min(1.0);
         // What a cursor does to its partials. The middle of the pad leaves them as found.
         let (mut ratio, mut gain) = (SimdLanes::ZERO, SimdLanes::ZERO);
         for i in 0..f.lanes {
@@ -1132,7 +1143,11 @@ impl Loris {
                     if let Some(recast) = &recast {
                         amp[i] *= recast[p];
                     }
-                    let pan = stereo_gains(p, f.spread[cursor]);
+                    let pan = if is_shared {
+                        stereo_gains(p, f.spread[cursor])
+                    } else {
+                        f.stereo(p)
+                    };
                     (bank.pan[0][i], bank.pan[1][i]) = pan.into();
                 } else {
                     amp[i] = 0.0;
@@ -1240,8 +1255,8 @@ impl Process for Loris {
         self.lanes = f.lanes;
         if self.morphing {
             let moves_whole = Self::moves_whole(f);
-            if self.analysis.fill >= HOP {
-                self.analysis.fill -= HOP;
+            if self.analysis.fill >= self.analysis.hop {
+                self.analysis.fill -= self.analysis.hop;
                 let step = f.step(E, k::PARTIALS);
                 let wish = Wish {
                     count: COUNTS[step],
@@ -1256,7 +1271,7 @@ impl Process for Loris {
                 };
                 let is_used = moves_whole || self.whole > 0.0;
                 let copy = is_used.then_some(&mut *self.recast);
-                self.analysis.hop(&wish, self.sr, copy);
+                self.analysis.advance(&wish, self.sr, copy);
                 if is_used {
                     if self.frames == 0 {
                         self.recast.reset();
@@ -1316,6 +1331,8 @@ mod tests {
     use super::*;
     use crate::dsp::scene::SlotScene;
 
+    const FRAME: usize = 2048;
+
     const SR: f32 = 48_000.0;
 
     fn voice(hz: f32) -> SlotScene {
@@ -1338,7 +1355,8 @@ mod tests {
         let silence = vec![[0.0; 2]; 96_000];
         let mut s = voice(1000.0);
         let clean = run(&s, &silence);
-        assert!((tone(&clean, 1000.0, 48e3) - 1.0).abs() < 0.02);
+        // Alone in the middle: on either side it has half the power.
+        assert!((tone(&clean, 1000.0, 48e3) - 0.5_f64.sqrt()).abs() < 0.02);
         s.bank.y[0] = 0.5;
         let noisy = run(&s, &silence);
         assert!(tone(&noisy, 1000.0, 48e3) < 0.85);
@@ -1698,7 +1716,7 @@ mod tests {
 
     /// By how many dB `out` is off a mono `input` that comes late.
     fn residue(out: &[f32], input: &[Stereo], from: usize) -> f32 {
-        let want = |i: usize| input[i - SIZE][0] * std::f32::consts::FRAC_1_SQRT_2;
+        let want = |i: usize| input[i - FRAME][0] * std::f32::consts::FRAC_1_SQRT_2;
         let off: Vec<f32> = (from..out.len()).map(|i| out[i] - want(i)).collect();
         20.0 * (rms(&off) / rms(&out[from..])).log10()
     }
@@ -1708,9 +1726,9 @@ mod tests {
         // Noise is what oscillators cannot play.
         let input: Vec<Stereo> = noise(48_000, 8).iter().map(|s| [s[0]; 2]).collect();
         let out = with(&[(k::TIMBRE, 1.0)], &input);
-        assert!(residue(&out, &input, 2 * SIZE) < -80.0);
-        assert!(residue(&with(&[], &input), &input, 2 * SIZE) < -80.0);
-        assert!(residue(&with(&[(k::SHAPE, 1e-4)], &input), &input, 2 * SIZE) > -10.0);
+        assert!(residue(&out, &input, 2 * FRAME) < -80.0);
+        assert!(residue(&with(&[], &input), &input, 2 * FRAME) < -80.0);
+        assert!(residue(&with(&[(k::SHAPE, 1e-4)], &input), &input, 2 * FRAME) > -10.0);
     }
 
     #[test]
@@ -1924,5 +1942,33 @@ mod tests {
             + 128;
         let late = at - 9600;
         assert!((1500..2300).contains(&late), "{late}");
+    }
+
+    #[test]
+    fn low_notes_survive_at_every_rate() {
+        for sr in [44.1e3, 48e3, 96e3, 192e3_f32] {
+            let n = (1.5 * sr) as usize;
+            let mut input = vec![[0.0; 2]; n];
+            for h in 1..=20_u8 {
+                let tone = sine(n, 110.0 * f32::from(h), sr, 0.2 / f32::from(h));
+                for (x, v) in input.iter_mut().zip(tone) {
+                    *x = [x[0] + v[0], x[1] + v[1]];
+                }
+            }
+            let mut s = SlotScene::new(E);
+            (s.bank.x[0], s.bank.y[0]) = (0.5, 0.5);
+            s.knobs[k::MODE] = 1.0;
+            // With EACH it is made of oscillators alone.
+            s.knobs[k::PARTIALS] = 0.0;
+            let cx = Context {
+                spectral: true,
+                ..context(sr)
+            };
+            let out = render(&mut Loris::new(sr), &frame(&s), &cx, &input);
+            let out = &left(&out)[n / 2..];
+            // The first of them only, because a cursor has one partial. It is the strongest.
+            let level = tone(out, 110.0, sr.into());
+            assert!((0.1..0.25).contains(&level), "{sr}: {level}");
+        }
     }
 }

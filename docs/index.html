@@ -155,7 +155,7 @@
   <table class="keys">
     <tr><th>HEARS</th><td><b>MAIN</b> is the path. <b>SIDE</b> is the sidechain, or <b>MAIN</b> until something plays there. <b>RESAMPLE</b> is the recording that <b>CAPTURE</b> on <a href="#grid">grid</a> holds.</td></tr>
     <tr><th>MIX</th><td>How much of the engine you hear against what went into it.</td></tr>
-    <tr><th>SPREAD</th><td>Stereo width. At 0 % every other cursor is on the left and the rest on the right. At 100 % all are in the middle.</td></tr>
+    <tr><th>SPREAD</th><td>Stereo width. At 0 % every other cursor is on the left and the rest on the right. At 100 % all are in the middle, and so is a cursor on its own.</td></tr>
   </table>
 </section>
 
@@ -233,7 +233,7 @@
   <div class="about">
     <p class="lead">Pure tones that your sound opens and closes, or that rebuild it. They are held by up to 16 cursors.</p>
     <p>In <b>GEN</b> you place the tones, one with each cursor, and each gets louder when the input has something near its pitch. That makes a vocoder that sings a chord.</p>
-    <p>In <b>MORPH</b> it finds the strongest tones in the input, up to 128, and the cursors share them out: with one cursor you hold the whole sound, with four each holds every fourth tone. The middle of the plane leaves a tone as it was found; away from it, it is moved by up to two octaves.</p>
+    <p>In <b>MORPH</b> it finds the strongest tones in the input, up to 128, and the cursors share them out: with one cursor you hold the whole sound, with four each holds every fourth tone. The middle of the plane leaves a tone as it was found; away from it, it is moved by up to two octaves. A cursor you have not moved goes there when you choose <b>MORPH</b>.</p>
     <p>Three more controls work on those tones: <b>KEEP</b> leaves some of them out, <b>STRETCH</b> pulls them apart, and <b>SMEAR</b> lets them ring on.</p>
     <p>Two work on the timbre, which is what makes an <i>a</i> or a small body. Set <b>TIMBRE</b> to <b>STAYS</b>, move the cursors, and a voice changes its pitch but keeps its character. <b>FORMANT</b> does the opposite: the character changes and the pitch stays.</p>
     <p>Breath, consonants and drum hits move along with the nearest tone. That takes <b>SMEAR</b>, <b>SHAPE</b> and <b>MORPH</b> at zero, and <b>PARTIALS</b> at 32 or more. Otherwise LORIS rebuilds the sound from its tones alone, which is rougher.</p>
@@ -442,7 +442,7 @@
 <section id="setup">
   <h2><i>9</i>setup</h2>
   <table class="keys">
-    <tr><th>LATENCY</th><td><b>REALTIME</b> has none. <b>SPECTRAL</b> is 2048 samples late (43 ms at 48 kHz), and lets <b>CHISEL</b> use <b>LINEAR</b> and <b>LORIS</b> use <b>MORPH</b>. Your DAW makes up for it. One slot on a path can work on the spectrum: the first that wants to.</td></tr>
+    <tr><th>LATENCY</th><td><b>REALTIME</b> has none. <b>SPECTRAL</b> is about 43 ms late (2048 samples at 48 kHz, more at 88.2 kHz and above), and lets <b>CHISEL</b> use <b>LINEAR</b> and <b>LORIS</b> use <b>MORPH</b>. Your DAW makes up for it. One slot on a path can work on the spectrum: the first that wants to.</td></tr>
     <tr><th>WINDOW</th><td>The size, from 60 % to 250 %. Or drag the lower right corner. Every Array opens at the size you chose last.</td></tr>
     <tr><th>COLOURS</th><td><b>DARK</b> or <b>LIGHT</b>, for this project.</td></tr>
     <tr><th>STATION</th><td>The space station behind the pages, on or off.</td></tr>
