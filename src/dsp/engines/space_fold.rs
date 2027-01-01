@@ -2,8 +2,8 @@
 
 use super::{Context, Frame, Process, Stereo};
 use crate::dsp::cursor::Lanes;
-use crate::dsp::filter::{DcBlock, Glide, Ramp, one_pole};
-use crate::dsp::ring::Ring;
+use crate::dsp::filter::{DcBlock, Glide, Ramp, one_pole, sin_turns};
+use crate::dsp::ring::{Ring, mix_back_cubic};
 use crate::dsp::spec::{Engine, knob::space as k};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
@@ -59,12 +59,13 @@ impl Limiter {
 #[must_use]
 fn fold(a: f32, b: f32) -> f32 {
     let (mid, half) = (0.5 * (a + b), 0.5 * (b - a));
-    let sinc = if half.abs() < 1e-3 {
-        1.0 - half * half / 6.0
+    let sinc = if half.abs() < 0.25 {
+        let h2 = half * half;
+        1.0 + h2 * (-1.0 / 6.0 + h2 * (1.0 / 120.0 - h2 * (1.0 / 5040.0)))
     } else {
-        half.sin() / half
+        sin_turns(half / TAU) / half
     };
-    mid.sin() * sinc
+    sin_turns(mid / TAU) * sinc
 }
 
 pub struct SpaceFold {
@@ -188,9 +189,7 @@ impl Process for SpaceFold {
             let mut sum = [0.0; 2];
             for i in 0..self.lanes {
                 self.delay[i] += (self.target[i] - self.delay[i]) * self.slew;
-                let [gl, gr] = self.pickup[i];
-                let v = gl * self.input[0].back_cubic(self.delay[i])
-                    + gr * self.input[1].back_cubic(self.delay[i]);
+                let v = mix_back_cubic(&self.input, self.pickup[i], self.delay[i]);
                 self.low[i] += (v - self.low[i]) * self.air.now[i];
                 let mut v = self.low[i] * self.level.now[i];
                 let phase = v * drive + symmetry;

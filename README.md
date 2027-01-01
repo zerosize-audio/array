@@ -128,7 +128,7 @@ cargo run --example window                            # the real editor in a sma
 
 | | |
 | --- | --- |
-| `src/dsp` | The processor. It knows nothing of hosts or windows. `engines` has the six engines, `topology` the routes, `mod_dag` the modulators, `expr_vm` the expressions |
+| `src/dsp` | The processor. It knows nothing of hosts or windows. `engines` has the six engines, `topology` the routes, `mod_dag` the modulators, `expr_vm` the expressions. `cargo run --release --example cost` measures what it costs, and whether a change to it can be heard |
 | `src/params.rs` | The host's parameters: a fixed tree of 128 |
 | `src/state.rs` | What a project and a preset file hold |
 | `src/presets` | The presets, a file for each bank. `cargo run --release --example levels` measures them and finds their gains |

@@ -471,8 +471,23 @@ impl Default for Performance {
     }
 }
 
+/// One bit for each parameter of a modulator, and none for those of slots.
+fn bit(to: Dest) -> u128 {
+    let (kind, index, param) = match to {
+        Dest::Slot { .. } => return 0,
+        Dest::Control { index, param } => (0, index, param),
+        Dest::Agitate { index, param } => (1, index, param),
+        Dest::Peak { index, param } => (2, index, param),
+    };
+    const { assert!(MODS == 4 && CONTROL.len() <= 8 && agitate::RUNNING < 8 && PEAK.len() <= 8) };
+    1 << (kind * 32 + (index % 4) * 8 + param % 8)
+}
+
 /// Bends 0..=1 by `ease` -1..=1: late at -1, straight at 0, at once at 1.
 fn bend(t: f32, ease: f32) -> f32 {
+    if ease == 0.0 {
+        return t;
+    }
     if ease >= 0.999 {
         return 1.0;
     }
@@ -653,6 +668,8 @@ pub struct Brain {
     /// Results of the programs, for lanes 0 to 15 and 16 to 31.
     results: [[SimdLanes; 2]; MAX_PROGRAMS],
     autos: [f32; AUTOS],
+    /// The parameters of modulators that anything is connected to or sets, as [`bit`]s.
+    touched: u128,
     /// What others add, from now on.
     pub moved: Offsets,
     /// Whether they add anything at all.
@@ -679,6 +696,7 @@ impl Brain {
             memory: vec![Memory::default(); MAX_PROGRAMS].into_boxed_slice(),
             results: [[SimdLanes::ZERO; 2]; MAX_PROGRAMS],
             autos: [0.0; AUTOS],
+            touched: 0,
             moved: Offsets::default(),
             is_moved: false,
         };
@@ -711,6 +729,9 @@ impl Brain {
 
     /// What automation or an expression sets `to` to, if either does.
     fn held(&self, patch: &ModPatch, to: Dest) -> Option<f32> {
+        if self.touched & bit(to) == 0 {
+            return None;
+        }
         let program = patch
             .programs
             .iter()
@@ -723,6 +744,9 @@ impl Brain {
 
     /// The sum of what is connected to a modulator's parameter.
     fn moved(&self, patch: &ModPatch, to: Dest) -> f32 {
+        if self.touched & bit(to) == 0 {
+            return 0.0;
+        }
         patch
             .connections
             .iter()
@@ -775,6 +799,14 @@ impl Brain {
         let dt = rate.recip();
         let f0 = heard.pitch();
         self.autos = play.autos;
+        self.touched = patch
+            .connections
+            .iter()
+            .flatten()
+            .map(|w| w.to)
+            .chain(patch.programs.iter().flatten().map(|p| p.0))
+            .chain(patch.autos.iter().copied().flatten())
+            .fold(0, |all, to| all | bit(to));
         for (var, v) in [
             (Var::AMP, heard.amp),
             (Var::FLUX, heard.flux),
@@ -1018,6 +1050,24 @@ pub fn spec_of(to: Dest, engine: Engine) -> Option<&'static Spec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_parameter_of_a_modulator_has_its_own_bit() {
+        let mut all = 0_u128;
+        for index in 0..MODS as u8 {
+            let of = |n: usize, make: fn(u8, u8) -> Dest| (0..n as u8).map(move |p| make(index, p));
+            let dests = of(CONTROL.len(), |index, param| Dest::Control { index, param })
+                .chain(of(agitate::RUNNING + 1, |index, param| Dest::Agitate {
+                    index,
+                    param,
+                }))
+                .chain(of(PEAK.len(), |index, param| Dest::Peak { index, param }));
+            for to in dests {
+                assert!(bit(to) != 0 && all & bit(to) == 0, "{to:?}");
+                all |= bit(to);
+            }
+        }
+    }
     use crate::dsp::scene::Scene;
 
     const SR: f32 = 48_000.0;

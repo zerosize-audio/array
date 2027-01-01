@@ -6,8 +6,8 @@
 
 use super::{Context, Frame, Process, Stereo};
 use crate::dsp::cursor::{Givens, Lanes};
-use crate::dsp::filter::{Glide, Ramp, soft_clip};
-use crate::dsp::ring::{Ring, hermite};
+use crate::dsp::filter::{Glide, Ramp, sin_turns, soft_clip};
+use crate::dsp::ring::{Ring, hermite, mix_at_cubic};
 use crate::dsp::spec::{Engine, knob::grain as k};
 
 const N: usize = 8;
@@ -103,15 +103,14 @@ impl GrainHeads {
         }
     }
 
-    /// The mono pickup of head `i` at `pos`: a live ring position, or an offset into the
-    /// frozen loop.
+    /// The mono pickup of head `i` at `pos`: a live ring position, or an offset into the frozen
+    /// loop if it `is_held`.
     #[inline(always)]
-    /// The audio of head `i` at `pos`, on its frozen loop if it `is_held`.
     fn read(&self, i: usize, is_held: bool, pos: f64) -> f32 {
         let [l, r] = self.stereo[i];
         let frozen = &self.frozen[i];
         if !is_held {
-            return l * self.live[0].at_cubic(pos) + r * self.live[1].at_cubic(pos);
+            return mix_at_cubic(&self.live, [l, r], pos);
         }
         let base = pos.floor();
         let len = frozen.data.len() as i64;
@@ -312,7 +311,7 @@ impl Process for GrainHeads {
                         continue;
                     }
                     // Hann: two grains half a window apart sum to 1.
-                    let w = (std::f32::consts::PI * g.phase).sin();
+                    let w = sin_turns(0.5 * g.phase);
                     v += w * w * self.read(i, g.is_held, g.pos);
                     let g = &mut self.grains[i][j];
                     g.pos += g.rate;

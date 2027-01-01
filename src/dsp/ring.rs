@@ -86,11 +86,29 @@ impl Ring {
         }
     }
 
+    /// Four samples in a row, the oldest `delay` pushes ago; `None` if one of them is not in the
+    /// memory or the memory wraps around between them.
+    #[inline(always)]
+    fn four(&self, delay: usize) -> Option<&[f32; 4]> {
+        if delay < 4 || delay as i64 > self.head || delay > self.buf.len() {
+            return None;
+        }
+        let first = if self.index >= delay {
+            self.index - delay
+        } else {
+            self.index + self.buf.len() - delay
+        };
+        self.buf.get(first..)?.first_chunk()
+    }
+
     /// Cubic Hermite read `delay` pushes ago (fractional, at least 2).
     #[inline(always)]
     pub fn back_cubic(&self, delay: f32) -> f32 {
         let d = delay as usize;
         let t = delay - d as f32;
+        if let Some(&[a, b, c, d]) = self.four(d + 2) {
+            return hermite([d, c, b, a], t);
+        }
         hermite(
             [
                 self.back(d.wrapping_sub(1)),
@@ -115,10 +133,13 @@ impl Ring {
     /// hold its value, so a read just behind the head does not dip toward zero.
     #[inline(always)]
     pub fn at_cubic(&self, pos: f64) -> f32 {
-        let base = pos.floor();
-        let t = (pos - base) as f32;
-        let i = base as i64;
+        let (i, t) = split(pos);
         let last = self.head - 1;
+        if let Ok(delay) = usize::try_from(self.head - i + 1)
+            && let Some(&p) = self.four(delay)
+        {
+            return hermite(p, t);
+        }
         hermite(
             [
                 self.at((i - 1).min(last)),
@@ -129,6 +150,44 @@ impl Ring {
             t,
         )
     }
+}
+
+/// What a cursor with these `gains` hears of two rings that are written together: `at_cubic` of
+/// their mix.
+#[inline(always)]
+pub fn mix_at_cubic(rings: &[Ring; 2], gains: [f32; 2], pos: f64) -> f32 {
+    let (i, t) = split(pos);
+    if let Ok(delay) = usize::try_from(rings[0].head - i + 1)
+        && let Some(p) = mix_of_four(rings, gains, delay)
+    {
+        return hermite(p, t);
+    }
+    gains[0] * rings[0].at_cubic(pos) + gains[1] * rings[1].at_cubic(pos)
+}
+
+/// The same for [`Ring::back_cubic`].
+#[inline(always)]
+pub fn mix_back_cubic(rings: &[Ring; 2], gains: [f32; 2], delay: f32) -> f32 {
+    let d = delay as usize;
+    if let Some([a, b, c, e]) = mix_of_four(rings, gains, d + 2) {
+        return hermite([e, c, b, a], delay - d as f32);
+    }
+    gains[0] * rings[0].back_cubic(delay) + gains[1] * rings[1].back_cubic(delay)
+}
+
+#[inline(always)]
+fn mix_of_four(rings: &[Ring; 2], [l, r]: [f32; 2], delay: usize) -> Option<[f32; 4]> {
+    let (a, b) = (rings[0].four(delay)?, rings[1].four(delay)?);
+    Some(std::array::from_fn(|j| l * a[j] + r * b[j]))
+}
+
+/// The whole part of a position, rounded down, and the rest.
+#[inline(always)]
+fn split(pos: f64) -> (i64, f32) {
+    // `floor` is a library call on x86-64 without SSE4.1.
+    let toward_zero = pos as i64;
+    let whole = toward_zero - i64::from(toward_zero as f64 > pos);
+    (whole, (pos - whole as f64) as f32)
 }
 
 /// Catmull-Rom between `p[1]` and `p[2]`.
@@ -301,6 +360,43 @@ impl SharedRing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reading_four_at_once_changes_nothing() {
+        // Short enough to wrap, and read from before its start to past its end.
+        let mut rings = [0, 1].map(|_| Ring::new(37));
+        for n in 0..100_u32 {
+            for (r, seed) in rings.iter_mut().zip([7919, 104_729]) {
+                r.push((n * seed % 1000) as f32 * 0.002 - 1.0);
+            }
+            let gains = [0.3, 0.8];
+            for k in -10..180 {
+                let pos = f64::from(n) - f64::from(k) * 0.27;
+                let slow = |r: &Ring| {
+                    let (i, t) = (pos.floor() as i64, (pos - pos.floor()) as f32);
+                    hermite([-1, 0, 1, 2].map(|o| r.at((i + o).min(r.head() - 1))), t)
+                };
+                let [a, b] = [0, 1].map(|c| slow(&rings[c]));
+                assert!((rings[0].at_cubic(pos) - a).abs() < 1e-6, "{n} {pos}");
+                let mix = gains[0] * a + gains[1] * b;
+                assert!(
+                    (mix_at_cubic(&rings, gains, pos) - mix).abs() < 1e-6,
+                    "{n} {pos}"
+                );
+
+                let delay = 2.0 + (k + 10) as f32 * 0.27;
+                let (d, t) = (delay as usize, delay.fract());
+                let [a, b] =
+                    [0, 1].map(|c| hermite([d - 1, d, d + 1, d + 2].map(|d| rings[c].back(d)), t));
+                assert!((rings[0].back_cubic(delay) - a).abs() < 1e-6, "{n} {delay}");
+                let mix = gains[0] * a + gains[1] * b;
+                assert!(
+                    (mix_back_cubic(&rings, gains, delay) - mix).abs() < 1e-6,
+                    "{n} {delay}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_reset_ring_reads_silence_not_its_old_content() {

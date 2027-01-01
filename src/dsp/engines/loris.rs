@@ -10,7 +10,7 @@ use std::f32::consts::TAU;
 
 use super::{Context, Frame, Process, Stereo};
 use crate::dsp::cursor::{Lanes, MAX_CURSORS, Rng, SUB_BLOCK, SimdLanes};
-use crate::dsp::filter::{Glide, Ramp, Svf, one_pole, sin_turns, svf_g};
+use crate::dsp::filter::{Glide, Ramp, Svf, floor, one_pole, sin_turns, svf_g};
 use crate::dsp::spec::{Engine, knob::loris as k};
 use crate::dsp::stft::{BINS, Fft, HOP, History, SIZE, hann};
 
@@ -458,11 +458,12 @@ impl Process for Loris {
 
                 let step = self.speed.now[i];
                 let p = self.phase[i] + step;
-                let turns = p.floor();
+                let turns = floor(p);
                 let p = p - turns;
                 self.phase[i] = p;
                 let sine = sin_turns(p);
-                let tri = 1.0 - 4.0 * ((p + 0.25).fract() - 0.5).abs();
+                let quarter = p + 0.25;
+                let tri = 1.0 - 4.0 * (quarter - floor(quarter) - 0.5).abs();
                 let mut v = sine + (tri - sine) * to_tri;
                 // One sample per turn, whichever way the phase runs.
                 let pulse = if turns == 0.0 { 0.0 } else { 1.0 };

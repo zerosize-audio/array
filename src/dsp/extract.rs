@@ -131,11 +131,15 @@ struct Pitch {
     g: Lanes<1>,
     decimated: Window,
     recent: Window,
-    /// The frame under analysis, its similarities so far, and the next lag.
-    frame: Box<[f32]>,
+    /// The similarity of the frame under analysis at each lag.
     score: Box<[f32]>,
-    lag: usize,
-    lags_per_tick: usize,
+    fft: Fft,
+    /// Ones over the frame and zeros after it, so that its end does not meet its beginning.
+    window: Box<[f32]>,
+    bins: Box<[Complex32]>,
+    /// Ticks into the frame, and how many it takes.
+    tick: usize,
+    ticks: usize,
 }
 
 impl Pitch {
@@ -153,10 +157,14 @@ impl Pitch {
             g: Lanes::splat(svf_g(HIGHEST_HZ * 1.5, sr)),
             decimated: Window::new(WINDOW),
             recent: Window::new(RECENT),
-            frame: vec![0.0; WINDOW].into_boxed_slice(),
             score: vec![0.0; lags].into_boxed_slice(),
-            lag: 0,
-            lags_per_tick: lags.div_ceil(ticks.max(1)),
+            fft: Fft::new(2 * WINDOW),
+            window: (0..2 * WINDOW)
+                .map(|i| if i < WINDOW { 1.0 } else { 0.0 })
+                .collect(),
+            bins: vec![Complex32::default(); WINDOW + 1].into_boxed_slice(),
+            tick: 0,
+            ticks: ticks.max(1),
         }
     }
 
@@ -175,21 +183,45 @@ impl Pitch {
         }
     }
 
-    /// Do a share of the work; the pitch and its clarity when a frame is complete.
+    /// Compare a frame with itself when it begins; its pitch and clarity when it ends.
     fn tick(&mut self) -> Option<(f32, f32)> {
-        if self.lag == 0 {
-            self.frame.copy_from_slice(self.decimated.slice());
+        if self.tick == 0 {
+            self.correlate();
         }
-        let end = (self.lag + self.lags_per_tick).min(self.score.len());
-        for lag in self.lag..end {
-            self.score[lag] = similarity(&self.frame, lag);
-        }
-        self.lag = end;
-        if end < self.score.len() {
+        self.tick += 1;
+        if self.tick < self.ticks {
             return None;
         }
-        self.lag = 0;
+        self.tick = 0;
         Some(self.choose().unwrap_or((0.0, 0.0)))
+    }
+
+    /// [`similarity`] of the newest frame at every lag at once: the products are the transform
+    /// of the power spectrum, and the energies are running sums.
+    fn correlate(&mut self) {
+        let x = self.decimated.slice();
+        let padded = x.iter().copied().chain(std::iter::repeat(0.0));
+        self.fft.forward(padded, &self.window, &mut self.bins);
+        for v in &mut self.bins {
+            *v = Complex32::new(v.norm_sqr(), 0.0);
+        }
+        let products = self.fft.inverse(&mut self.bins);
+        let scale = 2.0 / products.len() as f32;
+        // In double precision, because what remains at the end can be a small part of it.
+        let square = |v: f32| f64::from(v) * f64::from(v);
+        let whole = 2.0 * x.iter().copied().map(square).sum::<f64>();
+        // Less than this is lost in the rounding of the transform.
+        let least = (whole * 1e-5).max(1e-9);
+        let mut energy = whole;
+        for (lag, score) in self.score.iter_mut().enumerate() {
+            *score = if energy < least {
+                0.0
+            } else {
+                products[lag] * scale / energy as f32
+            };
+            // The next lag leaves out one more at either end.
+            energy -= square(x[lag]) + square(x[WINDOW - 1 - lag]);
+        }
     }
 
     fn choose(&self) -> Option<(f32, f32)> {
@@ -321,7 +353,7 @@ impl Extract {
         self.pitch.decimated.data.fill(0.0);
         self.pitch.recent.data.fill(0.0);
         self.pitch.filters = [Svf::default(); 2];
-        self.pitch.lag = 0;
+        self.pitch.tick = 0;
         self.spectrum.input.data.fill(0.0);
         self.spectrum.last.fill(0.0);
         self.spectrum.usual = 0.0;
@@ -381,6 +413,22 @@ impl Extract {
 mod tests {
     use super::super::engines::testing::{noise, sine};
     use super::*;
+
+    #[test]
+    fn all_lags_at_once_are_as_one_by_one() {
+        let mut p = Pitch::new(48_000.0);
+        for x in noise(5000, 3).iter().zip(sine(5000, 220.0, 48e3, 0.5)) {
+            p.push(x.0[0] * 0.1 + x.1[0]);
+        }
+        p.correlate();
+        for (lag, s) in p.score.iter().enumerate() {
+            // The other takes eight samples at a time and leaves out the rest.
+            if (WINDOW - lag).is_multiple_of(8) {
+                let exact = similarity(p.decimated.slice(), lag);
+                assert!((s - exact).abs() < 1e-4, "{lag}: {s}, not {exact}");
+            }
+        }
+    }
 
     fn listen(sr: f32, x: &[[f32; 2]]) -> Vec<Features> {
         let mut e = Extract::new(sr);

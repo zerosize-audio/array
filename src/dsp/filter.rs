@@ -137,12 +137,21 @@ pub fn soft_clip(v: f32) -> f32 {
     v / (1.0 + v.abs())
 }
 
-/// `sin(TAU * turns)` for any `turns`, to about 4e-6. Vectorises.
+/// The largest whole number up to `v`, which must be within ±2^31. Unlike `f32::floor` it is no
+/// library call on x86-64 without SSE4.1, and vectorises.
+#[inline(always)]
+#[must_use]
+pub fn floor(v: f32) -> f32 {
+    let toward_zero = v as i32 as f32;
+    toward_zero - if toward_zero > v { 1.0 } else { 0.0 }
+}
+
+/// `sin(TAU * turns)` for `turns` within ±2^31, to about 4e-6. Vectorises.
 #[inline(always)]
 #[must_use]
 pub fn sin_turns(turns: f32) -> f32 {
     let x = turns - 0.25;
-    let x = x - (x + 0.5).floor();
+    let x = x - floor(x + 0.5);
     let y = (0.25 - x.abs()) * TAU;
     let y2 = y * y;
     y * (1.0

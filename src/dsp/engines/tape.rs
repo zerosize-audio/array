@@ -7,7 +7,7 @@
 use super::{Context, Frame, Process, Stereo};
 use crate::dsp::cursor::{Givens, MAX_TAPS, TapLanes};
 use crate::dsp::filter::{Glide, Ramp, Svf, one_pole, soft_clip, svf_g};
-use crate::dsp::ring::{CAPTURE_SECONDS, Ring};
+use crate::dsp::ring::{CAPTURE_SECONDS, Ring, mix_at_cubic};
 use crate::dsp::spec::{Engine, knob::tape as k};
 
 const N: usize = MAX_TAPS;
@@ -81,7 +81,8 @@ impl Tape {
     #[inline(always)]
     fn record(&mut self, x: Stereo, speed: f64) {
         let next = self.head + speed;
-        let mut cell = self.head.floor() + 1.0;
+        // The head is never negative.
+        let mut cell = (self.head as u64 + 1) as f64;
         while cell <= next {
             let t = ((cell - self.head) / speed) as f32;
             for c in 0..2 {
@@ -101,17 +102,8 @@ impl Tape {
 
     #[inline(always)]
     fn read(&self, i: usize, pos: f64) -> f32 {
-        let [l, r] = self.stereo[i];
         // Position 0 is the start of the first sample; the ring counts whole cells from 1.
-        let pos = pos - 1.0;
-        let mut v = 0.0;
-        if l > 1e-6 {
-            v += l * self.strip[0].at_cubic(pos);
-        }
-        if r > 1e-6 {
-            v += r * self.strip[1].at_cubic(pos);
-        }
-        v
+        mix_at_cubic(&self.strip, self.stereo[i], pos - 1.0)
     }
 }
 
