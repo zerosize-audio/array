@@ -12,7 +12,7 @@ use zerosize_ui::{Button, Capsule, Icon, PopupList, Stepper, Type, metrics};
 use super::State;
 use super::analyzer;
 use super::control::{
-    Cx, Pressed, TINY, Typed, clipped, fader, frame_if_hot, label, moved, row, slide, target, tint,
+    Cx, Pressed, TINY, Typed, clipped, fader, frame_if_hot, label, reach, row, slide, target, tint,
     wants_typing,
 };
 use super::scales::{ROOTS, SCALES, Spread, Tones, distribute};
@@ -339,7 +339,7 @@ fn aura(p: &egui::Painter, cx: &Cx, plane: Plane, s: usize, i: usize, n: usize) 
         }
     }
     let halo = DOT + 4.0 + 24.0 * live.z;
-    p.circle_filled(there, halo, tint(cx.skin.ink, 12));
+    p.circle_filled(there, halo, tint(cx.skin.accent, 22));
 }
 
 /// Cursor `i` of slot `s`: a dot where it was put, joined to a small one where modulation has it.
@@ -353,7 +353,7 @@ fn cursor(p: &egui::Painter, cx: &Cx, plane: Plane, s: usize, i: usize, on: bool
         p.circle_filled(there, 3.0, skin.accent);
     }
     // A seam, so that two that overlap stay two.
-    p.circle(at, DOT, color, Stroke::new(1.0_f32, skin.ground));
+    p.circle(at, DOT, color, Stroke::new(1.5_f32, skin.well()));
     if on {
         p.circle_stroke(at, DOT + 3.5, Stroke::new(1.2_f32, color));
     }
@@ -828,7 +828,7 @@ fn group(
     if resp.drag_stopped() {
         st.pad.held = None;
     }
-    moved(ui, cx, track, to);
+    reach(ui, cx, track, to, v);
     v
 }
 

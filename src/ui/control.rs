@@ -189,11 +189,30 @@ impl Cx<'_> {
             Target::Spread => &f.spread,
             _ => return None,
         };
+        self.is_moved(to)
+            .then(|| lanes.0[..f.lanes.clamp(1, 16)].to_vec())
+    }
+
+    fn is_moved(&self, to: Dest) -> bool {
         let m = &self.patch.mods;
-        let driven = m.connections.iter().any(|c| c.to == to)
+        m.connections.iter().any(|c| c.to == to)
             || m.expression(to).is_some()
-            || m.auto_of(to).is_some();
-        driven.then(|| lanes.0[..f.lanes.clamp(1, 16)].to_vec())
+            || m.auto_of(to).is_some()
+    }
+
+    /// How far the sources connected to `to` can take it from `v`.
+    fn reach(&self, to: Dest, v: f32) -> Option<egui::Rangef> {
+        let wires = self.patch.mods.connections.iter().filter(|c| c.to == to);
+        let (low, high) = wires.fold((0.0, 0.0), |(low, high), c| {
+            // A walk goes both ways from where it stands, and everything else one way.
+            let back = if matches!(c.from, Origin::Agitate(_)) {
+                -c.amount
+            } else {
+                0.0
+            };
+            (low + c.amount.min(back), high + c.amount.max(back))
+        });
+        (high > low).then(|| egui::Rangef::new(v + low, v + high))
     }
 
     /// Connect `from` to `to`. Dropping the same modulator again adds another copy.
@@ -236,6 +255,14 @@ pub fn prose(ui: &Ui, at: Pos2, text: &str, color: Color32) {
 pub fn rule(ui: &Ui, cx: &Cx, x: egui::Rangef, y: f32) {
     ui.painter()
         .hline(x, y, Stroke::new(1.0_f32, cx.skin.line()));
+}
+
+/// A card on the ground, for what belongs together.
+pub fn card(ui: &Ui, cx: &Cx, r: Rect) {
+    let line = Stroke::new(1.0_f32, cx.skin.line());
+    let corner = CornerRadius::same(6);
+    ui.painter()
+        .rect(r, corner, cx.skin.well(), line, StrokeKind::Inside);
 }
 
 /// What a destination is called where its context is not in view.
@@ -454,7 +481,7 @@ pub fn handle(ui: &Ui, cx: &Cx, st: &mut State, at: Pos2, from: Origin) {
         cx.skin.ink
     };
     let p = ui.painter();
-    p.circle(at, 6.0, cx.skin.ground, Stroke::new(1.2_f32, color));
+    p.circle(at, 6.0, cx.skin.well(), Stroke::new(1.2_f32, color));
     if is_used {
         p.circle_filled(at, 3.0, color);
     }
@@ -614,23 +641,38 @@ pub fn slide(
     if i != before {
         *v = i as f32 / last as f32;
     }
-    let p = ui.painter();
-    if origin > 0 {
-        let x = egui::lerp(track.x_range(), origin as f32 / last as f32);
-        let y = track.center().y;
-        p.vline(x, y - 5.0..=y + 5.0, Stroke::new(1.0_f32, cx.skin.ink_3()));
+    // While the kit's field is open over the track there is nothing to draw on.
+    if readout > 0.0 || entry::open_text(ui.ctx()).is_none() {
+        rail(ui, cx, track, origin as f32 / last as f32, *v);
     }
-    thumb(p, cx, track, *v);
     resp
 }
 
+/// The track of a slider, darker from `origin` to its value `v`, and a round thumb. It covers the
+/// kit's own, whose blue is kept here for what modulation does.
+fn rail(ui: &Ui, cx: &Cx, track: Rect, origin: f32, v: f32) {
+    let p = ui.painter();
+    // Over its edges, which may lie between two pixels.
+    let wide = track.expand2(vec2(0.75, 0.5));
+    let x = |v: f32| egui::lerp(wide.x_range(), v.clamp(0.0, 1.0));
+    p.rect_filled(wide, 0.0, cx.skin.mix(0.16));
+    let (a, b) = (x(origin), x(v));
+    let lit = Rect::from_x_y_ranges(a.min(b)..=a.max(b), wide.y_range());
+    p.rect_filled(lit, 0.0, cx.skin.line_hi());
+    if origin > 0.0 {
+        let y = track.center().y;
+        p.vline(a, y - 5.0..=y + 5.0, Stroke::new(1.0_f32, cx.skin.ink_3()));
+    }
+    thumb(ui, cx, track, v);
+}
+
 /// The thumb of a slider at `v` of `track`, and within it at both ends.
-fn thumb(p: &egui::Painter, cx: &Cx, track: Rect, v: f32) {
-    const SIZE: egui::Vec2 = vec2(14.0, 6.0);
-    let way = track.x_range().shrink(SIZE.x / 2.0);
+fn thumb(ui: &Ui, cx: &Cx, track: Rect, v: f32) {
+    const RADIUS: f32 = 6.0;
+    let way = track.x_range().shrink(RADIUS);
     let x = egui::lerp(track.x_range(), v.clamp(0.0, 1.0)).clamp(way.min, way.max);
-    let at = Rect::from_center_size(Pos2::new(x, track.center().y), SIZE);
-    p.rect_filled(at, CornerRadius::same(3), cx.skin.ink);
+    let at = Pos2::new(x, track.center().y);
+    ui.painter().circle_filled(at, RADIUS, cx.skin.ink);
 }
 
 /// Where the track of a slider in `at` runs.
@@ -665,22 +707,40 @@ pub fn fader(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, readout: f32, to: D
     if typing {
         st.typed = Typed::with(cx, to, track, v);
     }
-    let y = track.center().y;
-    for v in cx.live(to).unwrap_or_default() {
-        let at = Pos2::new(egui::lerp(track.x_range(), v.clamp(0.0, 1.0)), y);
-        ui.painter().circle_filled(at, 2.5, cx.skin.accent);
-    }
-    moved(ui, cx, track, to);
+    reach(ui, cx, track, to, v);
     resp
+}
+
+/// What modulation does to `to`, which stands at `v`: a band as far as it reaches, and a dot for
+/// every cursor where it is now.
+pub fn reach(ui: &Ui, cx: &Cx, track: Rect, to: Dest, v: f32) {
+    let x = |v: f32| egui::lerp(track.x_range(), v.clamp(0.0, 1.0));
+    let live = cx.live(to).unwrap_or_default();
+    // Nobody knows how far a formula or the host goes, only where it is now.
+    let band = cx.reach(to, v).or_else(|| {
+        let around =
+            |band: egui::Rangef, v: &f32| egui::Rangef::new(band.min.min(*v), band.max.max(*v));
+        (!live.is_empty()).then(|| live.iter().fold(egui::Rangef::point(v), around))
+    });
+    if let Some(band) = band {
+        let y = egui::Rangef::point(track.center().y).expand(7.0);
+        let r = Rect::from_x_y_ranges(x(band.min)..=x(band.max), y);
+        let corner = CornerRadius::same(metrics::RADIUS_SM);
+        ui.painter()
+            .rect_filled(r, corner, tint(cx.skin.accent, 46));
+        thumb(ui, cx, track, v);
+    } else if cx.is_moved(to) {
+        moved(ui, cx, track, to);
+    }
+    for v in live {
+        let at = Pos2::new(x(v), track.center().y);
+        ui.painter().circle_filled(at, 2.0, cx.skin.accent);
+    }
 }
 
 /// A dot under the start of a track whose control something moves.
 pub fn moved(ui: &Ui, cx: &Cx, track: Rect, to: Dest) {
-    let m = &cx.patch.mods;
-    let is_moved = m.expression(to).is_some()
-        || m.auto_of(to).is_some()
-        || m.connections.iter().any(|c| c.to == to);
-    if is_moved {
+    if cx.is_moved(to) {
         let at = Pos2::new(track.left() + 2.5, track.center().y + 8.0);
         ui.painter().circle_filled(at, 2.5, cx.skin.accent);
     }
@@ -813,9 +873,14 @@ pub fn setting(
         Type::CAPTION,
         ink,
     );
-    let mut v = p.unmodulated_normalized_value();
     let body = r.with_min_x(r.left() + name_w);
-    let resp = slide(ui, cx, body, VALUE_W, &mut v, spec, p.name());
+    bound(ui, cx, body, VALUE_W, p, spec);
+}
+
+/// A slider over a parameter that nothing in the plugin moves.
+fn bound(ui: &mut Ui, cx: &Cx, at: Rect, readout: f32, p: &FloatParam, spec: &Spec) -> Response {
+    let mut v = p.unmodulated_normalized_value();
+    let resp = slide(ui, cx, at, readout, &mut v, spec, p.name());
     if resp.drag_started() {
         cx.set.begin_set_parameter(p);
     }
@@ -829,6 +894,35 @@ pub fn setting(
     if resp.drag_stopped() {
         cx.set.end_set_parameter(p);
     }
+    resp
+}
+
+/// A parameter in the header: its name, its value in a cell of `width`, and a short slider.
+pub fn mini(ui: &mut Ui, cx: &Cx, p: &FloatParam, spec: &Spec, name: &str, width: f32) {
+    const TRACK: f32 = 64.0;
+    let name_w = zerosize_ui::tracked_width(ui.painter(), Type::CAPTION, name) + 12.0;
+    let size = vec2(name_w + width + 12.0 + TRACK, Slider::HEIGHT);
+    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+    let ink = cx.skin.ink_2();
+    label(
+        ui,
+        r.left_center(),
+        Align2::LEFT_CENTER,
+        name,
+        Type::CAPTION,
+        ink,
+    );
+    let value = spec.map.text(p.unmodulated_normalized_value());
+    let end = r.left_center() + vec2(name_w + width, 0.0);
+    label(
+        ui,
+        end,
+        Align2::RIGHT_CENTER,
+        &value,
+        Type::VALUE_SM,
+        cx.skin.ink,
+    );
+    bound(ui, cx, r.with_min_x(r.right() - TRACK), 0.0, p, spec);
 }
 
 fn lock_bit(to: Dest) -> Option<(usize, u16)> {
@@ -891,7 +985,7 @@ pub fn wire(ui: &mut Ui, cx: &Cx, r: Rect, i: usize, name: &str) {
     });
     let track = Rect::from_center_size(place.center(), vec2(place.width(), 2.0))
         .with_max_x(place.left() + width);
-    thumb(ui.painter(), cx, track, (amount as f32 / 100.0 + 1.0) / 2.0);
+    rail(ui, cx, track, 0.5, (amount as f32 / 100.0 + 1.0) / 2.0);
     if cross(ui, cx, r, i) {
         // Not `swap_remove`: copies of one source count in their order.
         shared.edit(|p| p.mods.connections.remove(i));

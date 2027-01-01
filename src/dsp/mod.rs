@@ -165,6 +165,8 @@ pub struct Telemetry {
     pub controls: [SimdLanes; MODS],
     pub agitate: [SimdLanes; MODS],
     pub peak: [SimdLanes; MODS],
+    /// Velocity, pressure and slide of the last note.
+    pub note: [f32; 3],
     /// Peak levels of input, sidechain and output.
     pub levels: [f32; 3],
     pub cell: Option<u8>,
@@ -662,6 +664,7 @@ impl Processor {
         }
         t.features = self.extract.now();
         t.chord = self.chord;
+        t.note = [self.velocity, self.pressure, self.slide];
         for m in 0..MODS {
             let i = m as u8;
             t.controls[m] = *self.brain.signal(Origin::Control(i));

@@ -4,7 +4,7 @@ use egui::{Align2, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, U
 use zerosize_ui::{Type, metrics};
 
 use super::State;
-use super::control::{Cx, TINY, choice, label, row, stepper, target};
+use super::control::{Cx, TINY, choice, label, row, stepper, target, tint};
 use crate::dsp::mod_dag::{Dest, Target};
 use crate::dsp::scene::SLOTS;
 use crate::dsp::spec::Topology;
@@ -91,7 +91,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, side: Rect) {
         }
         Topology::CrossExcite => {
             let c = pos2(boxes[2].left() - GAP * 0.4, y);
-            ui.painter().circle(c, 8.0, cx.skin.ground, line);
+            ui.painter().circle(c, 8.0, cx.skin.well(), line);
             label(ui, c, Align2::CENTER_CENTER, "x", TINY, cx.skin.ink_2());
         }
         _ => {}
@@ -139,10 +139,14 @@ fn slot(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, s: usize) {
     ui.painter().rect(
         r,
         CornerRadius::same(metrics::RADIUS_LG),
-        skin.ground,
+        skin.well(),
         Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
+    if shown {
+        let corner = CornerRadius::same(metrics::RADIUS_LG);
+        ui.painter().rect_filled(r, corner, tint(skin.accent, 30));
+    }
     let led = Pos2::new(r.left() + 16.0, r.center().y);
     let lamp = Rect::from_center_size(led, vec2(28.0, r.height()));
     let switch = ui.interact(lamp, ui.scope_id().with(("lamp", s)), Sense::click());

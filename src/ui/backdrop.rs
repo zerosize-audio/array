@@ -606,6 +606,8 @@ impl Renderer {
 /// The station and the camera, as a layer behind the page.
 pub struct Station {
     pub is_visible: bool,
+    /// The page lies over all of it, so there is nothing to draw for now.
+    pub is_covered: bool,
     now: Shot,
     goal: Shot,
     /// Follows the pointer a little.
@@ -621,6 +623,7 @@ impl Default for Station {
     fn default() -> Self {
         Self {
             is_visible: true,
+            is_covered: false,
             now: Shot::sound(0),
             goal: Shot::sound(0),
             lean: [0.0; 2],
@@ -683,6 +686,9 @@ impl Backdrop for Station {
     }
 
     fn shape(&mut self, rect: Rect, skin: &Skin) -> Option<Shape> {
+        if self.is_visible && self.is_covered {
+            return None;
+        }
         let renderer = Arc::clone(&self.renderer);
         let callback = if self.is_visible {
             let rgb = |c: Color32| [c.r(), c.g(), c.b()].map(|v| f32::from(v) / 255.0);

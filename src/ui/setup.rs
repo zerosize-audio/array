@@ -36,6 +36,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, at: Rect) {
     for (i, (name, about)) in [
         ("LATENCY", latency.as_str()),
         ("WINDOW", "Or drag the lower right corner."),
+        ("COLOURS", "Of the editor, in this project."),
         ("STATION", "The space station behind the pages."),
     ]
     .into_iter()
@@ -85,7 +86,13 @@ pub fn show(ui: &mut Ui, cx: &Cx, at: Rect) {
             shared.edit(|p| p.zoom = percent as f32 / 100.0);
         }
     });
-    row(ui, body(2), 0.0, |ui| {
+    let was_light = cx.patch.is_light;
+    let mut look = usize::from(was_light);
+    options(ui, body(2), &["DARK", "LIGHT"], &mut look, "colours");
+    if (look == 1) != was_light {
+        shared.edit(|p| p.is_light = look == 1);
+    }
+    row(ui, body(3), 0.0, |ui| {
         let mut has_station = cx.patch.has_station;
         let name = if has_station { "ON" } else { "OFF" };
         let w = Capsule::width_for(ui, "OFF");

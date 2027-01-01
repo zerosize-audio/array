@@ -58,18 +58,17 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         let x = if i < MODS { 0.0 } else { w };
         let r = line(3, i % MODS, w - 16.0).translate(vec2(x, 0.0));
         source(ui, cx, st, r, from, &from.label());
-        if let Some(v) = level(cx, from) {
-            bar(ui, cx, pos2(r.left() + 80.0, r.center().y), r.right(), v);
-        }
+        let from_x = pos2(r.left() + 80.0, r.center().y);
+        bar(ui, cx, from_x, r.right(), level(cx, from));
     }
 }
 
 /// A level as a line from `from` to `right`.
 pub fn bar(ui: &Ui, cx: &Cx, from: Pos2, right: f32, v: f32) {
-    let track = Rect::from_min_max(from - vec2(0.0, 1.0), pos2(right, from.y + 1.0));
-    ui.painter().rect_filled(track, 0.0, cx.skin.line_hi());
+    let track = Rect::from_min_max(from - vec2(0.0, 1.5), pos2(right, from.y + 1.5));
+    ui.painter().rect_filled(track, 1.5, cx.skin.line());
     let lit = track.with_max_x(track.left() + track.width() * v.clamp(0.0, 1.0));
-    ui.painter().rect_filled(lit, 0.0, cx.skin.ink);
+    ui.painter().rect_filled(lit, 1.5, cx.skin.ink);
 }
 
 /// The handle and the name of `from`. A click beside the handle opens its settings.

@@ -6,7 +6,7 @@ use zerosize_ui::{Button, Capsule, Stepper, Type, metrics};
 
 use super::State;
 use super::control::{
-    Cx, TINY, arm, choice, clipped, cross, handle, label, name_of, param, prose, row, rule, target,
+    Cx, TINY, arm, card, choice, clipped, cross, handle, label, name_of, param, prose, row, target,
     tint, wire,
 };
 use super::sources::bar;
@@ -23,20 +23,23 @@ const ROW: f32 = 30.0;
 /// The kinds of source with settings of their own, in the order they are computed.
 const KINDS: [fn(u8) -> Origin; 3] = [Origin::Control, Origin::Agitate, Origin::Peak];
 
-/// What `from` puts out now, 0..=1. Notes are not reported back to the editor.
-pub fn level(cx: &Cx, from: Origin) -> Option<f32> {
+/// What `from` puts out now, 0..=1.
+pub fn level(cx: &Cx, from: Origin) -> f32 {
     let f = &cx.now.features;
-    Some(match from {
+    let [velocity, pressure, slide] = cx.now.note;
+    match from {
         Origin::Amp => f.amp,
         Origin::Flux => f.flux,
         Origin::F0 => f.pitch(),
         Origin::Conf => f.confidence,
         Origin::Bright => f.bright,
-        Origin::Velocity | Origin::Pressure | Origin::Slide => return None,
+        Origin::Velocity => velocity,
+        Origin::Pressure => pressure,
+        Origin::Slide => slide,
         Origin::Control(i) => cx.now.controls[usize::from(i)][0],
         Origin::Agitate(i) => cx.now.agitate[usize::from(i)][0] * 0.5 + 0.5,
         Origin::Peak(i) => cx.now.peak[usize::from(i)][0],
-    })
+    }
 }
 
 /// Where the sources were, newest last.
@@ -108,7 +111,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         for i in 0..MODS {
             let min = at.min + vec2((w + GAP) * i as f32, (CARD_H + GAP) * k as f32);
             let r = Rect::from_min_size(min, vec2(w, CARD_H));
-            card(ui, cx, st, r, kind(i as u8));
+            source(ui, cx, st, r, kind(i as u8));
         }
     }
     let top = at.top() + 3.0 * (CARD_H + GAP);
@@ -116,7 +119,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     let small = (at.width() - (n - 1.0) * GAP) / n;
     for (i, from) in Origin::FEATURES.into_iter().enumerate() {
         let min = pos2(at.left() + (small + GAP) * i as f32, top);
-        card(
+        source(
             ui,
             cx,
             st,
@@ -124,16 +127,22 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
             from,
         );
     }
-    let y = top + SMALL_H + 20.0;
-    rule(ui, cx, at.x_range(), y);
-    let detail = at.with_min_y(y + 16.0);
-    let half = (at.width() - 64.0) / 2.0;
-    settings(ui, cx, st, detail.with_max_x(at.left() + half));
-    moves(ui, cx, st, detail.with_min_x(at.right() - half), st.source);
+    let detail = at.with_min_y(top + SMALL_H + GAP);
+    card(ui, cx, detail);
+    let detail = detail.shrink2(vec2(16.0, 12.0));
+    let half = (detail.width() - 64.0) / 2.0;
+    settings(ui, cx, st, detail.with_max_x(detail.left() + half));
+    moves(
+        ui,
+        cx,
+        st,
+        detail.with_min_x(detail.right() - half),
+        st.source,
+    );
 }
 
 /// One source: its handle, its name and what it gives. A click shows it below.
-fn card(ui: &Ui, cx: &Cx, st: &mut State, r: Rect, from: Origin) {
+fn source(ui: &Ui, cx: &Cx, st: &mut State, r: Rect, from: Origin) {
     let skin = cx.skin;
     let id = ui.scope_id().with(("card", from));
     let resp = ui.interact(r, id, Sense::click());
@@ -152,7 +161,7 @@ fn card(ui: &Ui, cx: &Cx, st: &mut State, r: Rect, from: Origin) {
     let corner = CornerRadius::same(metrics::RADIUS_LG);
     let line = Stroke::new(1.0_f32, edge);
     ui.painter()
-        .rect(r, corner, skin.ground, line, StrokeKind::Inside);
+        .rect(r, corner, skin.well(), line, StrokeKind::Inside);
     let y = if r.height() > SMALL_H {
         r.top() + 16.0
     } else {
@@ -175,7 +184,8 @@ fn card(ui: &Ui, cx: &Cx, st: &mut State, r: Rect, from: Origin) {
             r.max - vec2(12.0, 8.0),
         );
         curve(ui, cx, st, screen, from, true);
-    } else if let Some(v) = level(cx, from) {
+    } else {
+        let v = level(cx, from);
         bar(ui, cx, pos2(r.left() + 92.0, y), r.right() - 14.0, v);
     }
 }

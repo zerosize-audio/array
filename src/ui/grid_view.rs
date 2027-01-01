@@ -5,7 +5,7 @@ use nice_plug::prelude::Param;
 use zerosize_ui::{Button, Stepper, Type, metrics};
 
 use super::State;
-use super::control::{Cx, TINY, label, prose, row, rule, setting, tint};
+use super::control::{Cx, TINY, card, label, prose, row, rule, setting, tint};
 use crate::dsp::CELLS;
 use crate::dsp::scene::Scene;
 use crate::params::{GLIDE, MORPH, gesture};
@@ -81,6 +81,8 @@ pub fn cell(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, i: usize, detail: boo
         _ => skin.line(),
     };
     let p = ui.painter();
+    let corner = CornerRadius::same(metrics::RADIUS_MD);
+    p.rect_filled(r, corner, skin.well());
     if current && let Some(t) = cx.now.progress {
         let done = r.with_max_x(r.left() + r.width() * t.clamp(0.0, 1.0));
         p.rect_filled(
@@ -166,7 +168,9 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         let r = Rect::from_min_size(at.min + step, size);
         cell(ui, cx, st, r, i, true);
     }
-    let right = at.with_min_x(left.right() + 48.0);
+    let right = at.with_min_x(left.right() + 16.0);
+    card(ui, cx, right);
+    let right = right.shrink2(vec2(16.0, 12.0));
     let line = |i: usize| {
         let y = right.top() + 32.0 * i as f32;
         Rect::from_min_size(pos2(right.left(), y), vec2(right.width(), 32.0))

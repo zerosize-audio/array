@@ -29,7 +29,7 @@ use nice_plug_egui::{
     EguiEditor, EguiEditorState, EguiNiceSettings, Frame, NiceEguiApp, RepaintNotifier, baseview,
     create_egui_editor,
 };
-use zerosize_ui::{Button, Header, Skin, Spread, TabBar, metrics, window};
+use zerosize_ui::{Button, Chrome, Header, Neutrals, Skin, Spread, TabBar, metrics, window};
 
 use crate::dsp::cursor::Rng;
 use crate::dsp::mod_dag::{Dest, Origin, Target};
@@ -37,22 +37,41 @@ use crate::params::{ArrayParams, GAIN, UNIT};
 use crate::state::Patch;
 use analyzer::Analyzer;
 use backdrop::Station;
-use control::{Cx, Pressed, TINY, Typed, prose, rule, stepper};
+use control::{Cx, Pressed, TINY, Typed, card, mini, prose};
 use files::{Done, Job};
 use history::History;
 use modulation::Traces;
 use pad_2d::Pad;
 use station::Shot;
 
-/// Black on white, and blue for what is chosen or moves: no other instrument of the family looks
-/// like this.
-pub const SKIN: Skin = Skin::from_hex(0xFF_FF_FF, 0x0A_0A_0A, 0x1F_45_FF);
+/// Cards a little lighter than a blue-black ground, controls in near-white, and blue for what is
+/// chosen or moves: no other instrument of the family looks like this.
+pub const SKIN: Skin = Skin::from_hex(0x0E_11_1A, 0xE9_EC_F5, 0x6B_8A_FF).with_neutrals(Neutrals {
+    line_hi: 0.36,
+    line: 0.15,
+    grid: 0.24,
+    // The cards, which are raised here and not sunk.
+    well: -0.055,
+    ..Neutrals::DEFAULT
+});
+/// The same in daylight, for who chooses it on SETUP: white cards on a pale ground.
+pub const LIGHT: Skin =
+    Skin::from_hex(0xF3_F5_F9, 0x14_17_26, 0x2B_4F_E8).with_neutrals(Neutrals {
+        line_hi: 0.34,
+        line: 0.14,
+        grid: 0.22,
+        // As far from the ink as it goes: white.
+        well: 1.0,
+        ..Neutrals::DEFAULT
+    });
 /// The size everything is laid out for.
 pub const DESIGN: (u32, u32) = (1280, 960);
 
 const FRAME: Duration = Duration::from_millis(16);
 /// How much of the station the pages cover, of 255.
 const VEIL: u8 = 120;
+/// The bands of the header and the tabs: this much of the ink over the ground.
+const BAND: f32 = 0.045;
 /// How long a message stays.
 const NOTE_SECONDS: f64 = 2.5;
 /// A recall that the audio thread has not confirmed by then never will be: it is not running.
@@ -195,8 +214,25 @@ impl View {
         }
     }
 
+    /// Put on the colours of the project, before anything is drawn.
+    pub fn dress(&self, ctx: &egui::Context) -> Skin {
+        let is_light = self.params.shared.read(|p| p.is_light);
+        let skin = if is_light { LIGHT } else { SKIN };
+        if Skin::current(ctx) != skin {
+            skin.install(ctx);
+        }
+        skin
+    }
+
+    /// Whether the page leaves nothing of what is behind it to see.
+    #[must_use]
+    pub fn is_opaque(&self) -> bool {
+        self.state.tab == SOUND
+    }
+
     /// Draw one frame on a [`DESIGN`]-sized area and act on its input.
     pub fn draw(&mut self, ui: &mut Ui, gui: &GuiContext) {
+        let skin = self.dress(ui.ctx());
         let now = self.params.shared.telemetry();
         let patch = self.params.shared.read(Patch::clone);
         let cx = Cx {
@@ -204,7 +240,7 @@ impl View {
             set: gui.param_setter(),
             now: &now,
             patch: &patch,
-            skin: SKIN,
+            skin,
         };
         let st = &mut self.state;
         catch_up(ui, &cx, st);
@@ -216,30 +252,34 @@ impl View {
         let at = |x: f32, y: f32, w: f32, h: f32| {
             Rect::from_min_size(screen.min + vec2(x, y), vec2(w, h))
         };
-        header(
-            &mut child(ui, at(0.0, 0.0, 1280.0, metrics::HEADER_H)),
-            &cx,
-            st,
-        );
+        let top = at(0.0, 0.0, 1280.0, metrics::HEADER_H);
+        let bar = at(0.0, 960.0 - metrics::TABBAR_H, 1280.0, metrics::TABBAR_H);
         // The station stands back where there is something to read. SETUP leaves it its room.
-        if matches!(st.tab, SOUND | MODULATION | GRID | ANALYZER) {
-            let plate = metrics::plate_rect(screen).shrink(1.0);
-            ui.painter()
-                .rect_filled(plate, 0.0, control::tint(cx.skin.ground, VEIL));
+        if matches!(st.tab, MODULATION | GRID | ANALYZER) {
+            let body = Rect::from_min_max(top.left_bottom(), bar.right_top());
+            let veil = control::tint(cx.skin.ground, VEIL);
+            ui.painter().rect_filled(body, 0.0, veil);
         }
-        let page = at(40.0, 84.0, 1200.0, 750.0);
+        for band in [top, bar] {
+            ui.painter().rect_filled(band, 0.0, cx.skin.mix(BAND));
+        }
+        control::rule(ui, &cx, top.x_range(), top.bottom() - 0.5);
+        header(&mut child(ui, top), &cx, st);
+        let page = at(24.0, 76.0, 1232.0, 762.0);
         st.traces.push(&cx);
         match st.tab {
             SOUND => sound(ui, &cx, st, at(40.0, 72.0, 1200.0, 762.0)),
             MODULATION => modulation::show(ui, &cx, st, page),
             // The page belongs to all plugins of the studio, and is laid out for the kit's frame.
-            XMOD => cx.params.xmod.show(ui, metrics::content_rect(screen)),
+            XMOD => {
+                card(ui, &cx, at(24.0, 68.0, 1232.0, 804.0));
+                cx.params.xmod.show(ui, metrics::content_rect(screen));
+            }
             GRID => grid_view::show(ui, &cx, st, page),
             ANALYZER => analyzer::show(ui, &cx, st, page),
-            _ => setup::show(ui, &cx, page),
+            _ => setup::show(ui, &cx, page.shrink2(vec2(16.0, 8.0))),
         }
         info(ui, &cx, st, at(40.0, 842.0, 1200.0, 24.0));
-        let bar = at(10.0, 960.0 - metrics::TABBAR_H, 1260.0, metrics::TABBAR_H);
         child(ui, bar).add(TabBar::new(&mut st.tab, &TABS).spread(Spread::Edges));
 
         // Last, because it lies over the page.
@@ -309,8 +349,8 @@ fn header(ui: &mut Ui, cx: &Cx, st: &mut State) {
         |ui| {
             browser::show(ui, cx, st);
             snaps::show(ui, cx, st);
-            stepper(ui, &cx.set, &p.mix, &UNIT, "MIX");
-            stepper(ui, &cx.set, &p.gain, &GAIN, "OUT");
+            mini(ui, cx, &p.mix, &UNIT, "MIX", 48.0);
+            mini(ui, cx, &p.gain, &GAIN, "OUT", 64.0);
         },
         |ui| {
             for (name, forward) in [("REDO", true), ("UNDO", false)] {
@@ -339,10 +379,13 @@ fn sound(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         part(0.0, 0.0, left, 62.0),
         part(side, 0.0, right, 62.0),
     );
-    rule(ui, cx, at.x_range(), at.top() + 74.0);
+    // The slot in view: its plane, and its controls.
+    let edge = vec2(16.0, 12.0);
+    for (x, w) in [(0.0, left), (side, right)] {
+        card(ui, cx, part(x, 84.0, w, 512.0).expand2(edge));
+    }
     pad_2d::show(ui, cx, st, part(0.0, 84.0, left, 512.0));
     slot_panel::show(ui, cx, st, part(side, 84.0, right, 512.0));
-    rule(ui, cx, at.x_range(), at.top() + 612.0);
     sources::show(ui, cx, st, part(0.0, 624.0, at.width(), 134.0));
 }
 
@@ -352,7 +395,7 @@ fn info(ui: &Ui, cx: &Cx, st: &State, at: Rect) {
         Some(_) if st.armed => "Click a control or a cursor to connect it. Escape puts it back.",
         Some(_) => "Let go over a control or a cursor. With Ctrl or Cmd it starts at 0 %.",
         None if !st.info.is_empty() => st.info,
-        None if st.tab == SOUND => "Point at something to read here what it does.",
+        None if st.tab == SOUND => "Hover any control for details.",
         None => "",
     };
     prose(ui, at.left_center(), text, cx.skin.ink_3());
@@ -420,10 +463,12 @@ impl NiceEguiApp for App {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
+                self.view.dress(ui.ctx());
                 self.station.is_visible = has_station;
+                self.station.is_covered = self.view.is_opaque();
                 self.station.look(self.view.shot());
                 let page = self.view.state.tab;
-                zerosize_ui::faceplate_with(ui, page, &mut [&mut self.station]);
+                zerosize_ui::chrome_with(ui, Chrome::Rules, page, &mut [&mut self.station]);
                 self.view.draw(ui, gui);
                 let grip = window::resize_grip(ui, size, DESIGN, 1.0);
                 if let Some(size) = grip.request {

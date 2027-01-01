@@ -1,7 +1,7 @@
 //! The slot in view: its engine, a line for each of its controls, and below them what drives the
 //! control that was touched last.
 
-use egui::{Align2, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use nice_plug::prelude::Enum;
 use zerosize_ui::{Button, PopupList, Stepper, Type, metrics};
 
@@ -26,6 +26,8 @@ static AMOUNT: Spec = Spec {
 
 const ROW: f32 = 28.0;
 const LINE: f32 = 28.0;
+/// RANDOM and how far it goes, in one frame.
+const CHANCE_W: f32 = 212.0;
 const NAME_W: f32 = 120.0;
 /// Of what drives the control in focus.
 const DRIVERS_H: f32 = 160.0;
@@ -34,16 +36,26 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     let s = st.slot;
     let p = &cx.params.slots[s];
     let head = at.with_max_y(at.top() + metrics::BUTTON_H);
-    row(ui, head, 0.0, |ui| {
-        let picked = choice(ui, &cx.set, &p.engine, SLOT_NAMES[s], Type::READOUT);
+    let letter = head.left_center();
+    let blue = cx.skin.accent;
+    label(
+        ui,
+        letter,
+        Align2::LEFT_CENTER,
+        SLOT_NAMES[s],
+        Type::VALUE_SM,
+        blue,
+    );
+    row(ui, head.with_min_x(letter.x + 18.0), 0.0, |ui| {
+        let picked = choice(ui, &cx.set, &p.engine, "", Type::READOUT);
         if let Some(engine) = picked {
             start(cx, s, engine);
             st.pad.forget();
             st.focus = Dest::slot(s, Target::Knob(0));
         }
     });
-    let w = 108.0 + 104.0;
-    chance(ui, cx, st, head.with_min_x(head.right() - w));
+    let place = Rect::from_center_size(head.center(), vec2(head.width(), LINE));
+    chance(ui, cx, st, place.with_min_x(head.right() - CHANCE_W));
 
     // In the order of the sound: what it hears, how much of it, and what the engine does.
     let line = |y: f32| Rect::from_min_size(pos2(at.left(), y), vec2(at.width(), ROW));
@@ -84,19 +96,55 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
 
 /// RANDOM, and how far it goes.
 fn chance(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
-    row(ui, at, 12.0, |ui| {
-        let resp = ui.add(Button::new("RANDOM").height(LINE).width(100.0));
-        if resp.hovered() {
-            st.info = "Moves the cursors and every control of this slot that is not locked, as far as the slider says.";
-        }
-        if resp.clicked() {
-            randomize(cx, st);
-        }
-        let (r, _) = ui.allocate_exact_size(vec2(100.0, LINE), Sense::hover());
-        let mut v = st.amount;
-        slide(ui, cx, r, 44.0, &mut v, &AMOUNT, "amount");
-        st.amount = v.max(0.1);
-    });
+    const BUTTON_W: f32 = 92.0;
+    let skin = cx.skin;
+    let button = at.with_max_x(at.left() + BUTTON_W);
+    let resp = ui.interact(button, ui.scope_id().with("random"), Sense::click());
+    if resp.hovered() {
+        st.info = "Moves the cursors and every control of this slot that is not locked, as far as the slider says.";
+    }
+    if resp.clicked() {
+        randomize(cx, st);
+    }
+    let corner = CornerRadius::same(metrics::RADIUS_MD);
+    let p = ui.painter();
+    if resp.is_pointer_button_down_on() {
+        p.rect_filled(button, corner, skin.press());
+    }
+    let (edge, ink) = if resp.hovered() {
+        (skin.ink, skin.ink)
+    } else {
+        (skin.line_hi(), skin.ink_2())
+    };
+    p.rect_stroke(at, corner, Stroke::new(1.0_f32, edge), StrokeKind::Inside);
+    let line = Stroke::new(1.0_f32, skin.line());
+    p.vline(button.right(), at.y_range().shrink(8.0), line);
+    let middle = button.center();
+    label(
+        ui,
+        middle,
+        Align2::CENTER_CENTER,
+        "RANDOM",
+        Type::BUTTON,
+        ink,
+    );
+
+    let mut v = st.amount;
+    let track = at
+        .with_min_x(at.right() - 68.0)
+        .with_max_x(at.right() - 12.0);
+    slide(ui, cx, track, 0.0, &mut v, &AMOUNT, "amount");
+    st.amount = v.max(0.1);
+    let value = AMOUNT.map.text(st.amount);
+    let end = track.left_center() - vec2(10.0, 0.0);
+    label(
+        ui,
+        end,
+        Align2::RIGHT_CENTER,
+        &value,
+        Type::VALUE_SM,
+        skin.ink,
+    );
 }
 
 fn randomize(cx: &Cx, st: &mut State) {
@@ -262,14 +310,13 @@ fn actions(ui: &mut Ui, cx: &Cx, st: &mut State, head: Rect, to: Dest) {
             PopupList::set_open(ui.ctx(), id, false);
         }
     }
-    clipped(
-        ui,
-        head.left_center(),
-        x - head.left() - 8.0,
-        &name_of(to, cx.spec(to)),
-        Type::CAPTION,
-        cx.skin.ink,
-    );
+    let (name, width) = (name_of(to, cx.spec(to)), x - head.left() - 8.0);
+    let at = head.left_center();
+    clipped(ui, at, width, &name, Type::CAPTION, cx.skin.ink);
+    if let Dest::Slot { slot, .. } = to {
+        let letter = SLOT_NAMES[usize::from(slot)];
+        clipped(ui, at, width, letter, Type::CAPTION, cx.skin.accent);
+    }
 }
 
 /// The lane `k` through which the host sets `to`.

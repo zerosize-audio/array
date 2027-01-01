@@ -7,9 +7,10 @@ use array::dsp::mod_dag::{Dest, Origin, Target};
 use array::dsp::spec::Engine;
 use array::params::{MORPH, gesture};
 use array::presets::{BANKS, FACTORY, find};
-use array::ui::{DESIGN, SKIN, View};
+use array::ui::{DESIGN, LIGHT, SKIN, View};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use headless::Rig;
+use zerosize_ui::Skin;
 
 /// The plane of the pad: the canvas without its margin and the values of X.
 const PLANE: Rect = Rect::from_min_max(pos2(54.0, 214.0), pos2(706.0, 584.0));
@@ -533,6 +534,30 @@ fn the_times_of_the_grid_are_typed() {
     d.enter("3 s");
     let seconds = MORPH.map.value(d.rig.params.morph.value());
     assert!((seconds - 3.0).abs() < 0.05, "{seconds}");
+}
+
+#[test]
+fn the_editor_is_dark_until_setup_says_light() {
+    let mut d = Desk::new();
+    assert_eq!(Skin::current(&d.ctx), SKIN);
+    d.click(pos2(1210.0, 925.0));
+    d.click(pos2(266.0, 244.0));
+    d.frame(vec![]);
+    assert_eq!(Skin::current(&d.ctx), LIGHT);
+    // It is the project's, and a preset leaves it alone.
+    d.preset("TAPE CHOIR");
+    d.frame(vec![]);
+    assert_eq!(Skin::current(&d.ctx), LIGHT);
+}
+
+#[test]
+fn readable_in_both_colours() {
+    for s in [SKIN, LIGHT] {
+        for ground in [s.ground, s.well()] {
+            assert!(Skin::contrast(ground, s.ink_3()) >= 4.5);
+            assert!(Skin::contrast(ground, s.accent) >= 4.5);
+        }
+    }
 }
 
 #[test]

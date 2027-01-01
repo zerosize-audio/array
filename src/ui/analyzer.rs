@@ -1,11 +1,11 @@
 //! ANALYZER: the spectrum of what comes in and goes out, and the levels.
 
-use egui::{Align2, CornerRadius, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
 use realfft::num_complex::Complex32;
-use zerosize_ui::{Type, metrics};
+use zerosize_ui::Type;
 
 use super::State;
-use super::control::{Cx, TINY, label, tint};
+use super::control::{Cx, TINY, card, label, tint};
 use super::pad_2d::under;
 use super::sources::bar;
 use crate::dsp::Rings;
@@ -85,8 +85,7 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
     }
     let skin = cx.skin;
     let plot = at.with_max_y(at.bottom() - 96.0);
-    let corner = CornerRadius::same(metrics::RADIUS_LG);
-    ui.painter().rect_filled(plot, corner, skin.well());
+    card(ui, cx, plot);
     let inner = plot.shrink2(vec2(10.0, 18.0));
     let place = |x: f32, db: f32| {
         pos2(
@@ -158,7 +157,8 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         skin.accent,
     );
 
-    levels(ui, cx, at.with_min_y(plot.bottom() + 28.0));
+    let below = at.shrink2(vec2(16.0, 0.0));
+    levels(ui, cx, below.with_min_y(plot.bottom() + 24.0));
 }
 
 /// The three levels with their meters.

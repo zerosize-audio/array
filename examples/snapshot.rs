@@ -12,8 +12,9 @@ use station::Draft;
 use std::path::PathBuf;
 
 use array::presets::{BANKS, FACTORY};
-use array::ui::{DESIGN, SKIN, TABS, View};
+use array::ui::{DESIGN, LIGHT, SKIN, TABS, View};
 use headless::{Rig, SR};
+use zerosize_ui::Chrome;
 use zerosize_xmod::{Address, Panel, Studio};
 
 /// Samples between two frames.
@@ -80,8 +81,10 @@ fn main() {
         ("space", 5, 5, 2),
         ("loris", 6, 0, 1),
         ("space", 5, 2, 0),
+        ("light", 1, 0, 0),
     ];
     for (name, preset, tab, slot) in shots {
+        let is_light = name == "light";
         let mut rig = Rig::new();
         let set = rig.gui.param_setter();
         rig.params.apply(&set, FACTORY[preset].make());
@@ -89,6 +92,7 @@ fn main() {
             let scene = Box::new(factory.make().scene);
             rig.params.shared.edit(|p| p.grid[cell - 1] = Some(scene));
         }
+        rig.params.shared.edit(|p| p.is_light = is_light);
         rig.run(&music);
         // Two more for the XMOD page, and routes in both directions.
         let studio = Studio::loopback();
@@ -110,8 +114,12 @@ fn main() {
             texture: None,
         };
         let mut at = 0;
-        let image = support::render(SKIN, size, scale, |ui| {
-            zerosize_ui::faceplate_with(ui, tab, &mut [&mut station]);
+        let image = support::render(if is_light { LIGHT } else { SKIN }, size, scale, |ui| {
+            if view.is_opaque() {
+                zerosize_ui::chrome_with(ui, Chrome::Rules, tab, &mut []);
+            } else {
+                zerosize_ui::chrome_with(ui, Chrome::Rules, tab, &mut [&mut station]);
+            }
             view.draw(ui, &rig.gui);
             // Time passes between frames: the tracks and levels need some.
             rig.run(&music[at..at + FRAME]);

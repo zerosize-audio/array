@@ -266,6 +266,8 @@ pub struct Patch {
     pub zoom: f32,
     /// Whether the space station is behind the pages.
     pub has_station: bool,
+    /// Whether the editor is light instead of dark.
+    pub is_light: bool,
 }
 
 impl Default for Patch {
@@ -284,6 +286,7 @@ impl Default for Patch {
             root: 0,
             zoom: 1.0,
             has_station: true,
+            is_light: false,
         }
     }
 }

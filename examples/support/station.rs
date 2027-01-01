@@ -22,6 +22,8 @@ struct Sheet {
     color: Vec<[f32; 3]>,
     matrix: [f32; 16],
     eye: V,
+    /// Of lines on top of each other the strongest counts, and that is the lighter one.
+    is_dark: bool,
 }
 
 impl Sheet {
@@ -86,7 +88,8 @@ impl Sheet {
                 let at = y as usize * self.size[0] + x as usize;
                 if z <= self.depth[at] {
                     let old = &mut self.color[at];
-                    *old = [0, 1, 2].map(|k| old[k].min(color[k]));
+                    let stronger = if self.is_dark { f32::max } else { f32::min };
+                    *old = [0, 1, 2].map(|k| stronger(old[k], color[k]));
                 }
             }
         }
@@ -105,6 +108,7 @@ impl Draft {
             color: vec![rgb(skin.ground); size[0] * size[1]],
             matrix: self.shot.matrix(self.size.x / self.size.y),
             eye: self.shot.eye().0,
+            is_dark: rgb(skin.ink)[0] > rgb(skin.ground)[0],
         };
         let model = Model::new();
         let turn = |part: Part, p: V| {

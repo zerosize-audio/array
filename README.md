@@ -53,14 +53,14 @@ Everything that makes the sound is on one page, **SOUND**, in the order of the s
 - **Path:** click a slot to work on it, and its lamp to switch it off. ROUTE rewires the three.
 - **Plane:** click adds a cursor and double-click removes it. Drag moves the selection, and dragging over empty space selects. The name on the upright axis chooses which of two values runs up. The other is the halo, and turns with the wheel. Shift is fine, Alt keeps to one axis, and Ctrl or Cmd pulls the cursors after the pointer on a rubber band. ARRANGE places them all at once: evenly, on the harmonics, or on a chord.
 - **Cursors:** the three sliders under the plane belong to the selected cursor. With several, or none, they move them together and keep their distances. In GRAIN, FREEZE or a right-click holds what a cursor plays.
-- **Modulation:** drag the ring of a source onto a control or a cursor, or click the ring and then the control. With Ctrl or Cmd held it starts at 0 %. The list under the controls has everything that moves the one you last touched, with its depth. ADD SOURCE there has all the sources, a formula, and a lane for the host to automate. Pointing at a source frames what it moves. A click on its curve opens its settings on **MODULATION**.
+- **Modulation:** drag the ring of a source onto a control or a cursor, or click the ring and then the control. With Ctrl or Cmd held it starts at 0 %. The list under the controls has everything that moves the one you last touched, with its depth. ADD SOURCE there has all the sources, a formula, and a lane for the host to automate. The blue band on a slider is how far its sources reach, and the dots are where the cursors are now. Pointing at a source frames what it moves. A click on its curve opens its settings on **MODULATION**.
 - **Typed values:** double-click a slider. `440 Hz` or `-6 dB` sets a value, and `=` starts a formula. Alt-click goes back to the default.
 - **RANDOM** moves everything in the slot that isn't locked, as far as the slider beside it says. Right-click a control to lock it. R over a control changes that one alone.
 - **UNDO** and REDO (Ctrl or Cmd with Z, and with Shift) go back through a hundred gestures.
 - **Snapshots:** 1 to 4 in the header are the first four cells of GRID. Click an empty one to store the sound and a full one to go there. Once two are full, a slider under them morphs by hand from one to the next.
 - **GRID** has all sixteen. Shift-click overwrites, Alt-click clears. MIDI notes can recall cells too (NOTES FROM).
 - **CAPTURE** on GRID holds the last 30 seconds of output, and FREEZE keeps them. A slot that HEARS RESAMPLE plays it, it is saved with the project, and EXPORT WAV makes a file of it.
-- The space station behind the pages is a switch on SETUP.
+- **SETUP** has the latency, the size of the window, and the colours: the editor is dark, or [LIGHT](docs/media/light.png) if you choose so for the project. The space station behind the pages is a switch there.
 
 ### XMOD: modulation between plugins
 
