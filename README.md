@@ -8,7 +8,7 @@ Array is an audio effect that puts up to 16 cursors on a pad and gives each one 
 
 It is a CLAP and VST3 plugin for macOS, Windows and Linux, and an Audio Unit on macOS.
 
-**It is young.** This is version 0.1.0. Expect rough edges, and please [report](https://github.com/zerosize-audio/array/issues) what you find.
+**It is young.** This is version 0.1.1. Expect rough edges, and please [report](https://github.com/zerosize-audio/array/issues) what you find.
 
 **[User guide](https://zerosize-audio.github.io/array/)** · [Engines](#engines) · [Install](#install) · [Using it](#using-it) · [XMOD](#xmod-modulation-between-plugins) · [Expressions](#expressions) · [Sound demos](#sound-demos) · [Building](#building) · [Contributing](#contributing) · [License](#license-and-credits)
 
@@ -27,7 +27,9 @@ Array comes with 100 presets in ten banks, and seven more to start from: [docs/p
 
 ## Install
 
-Download the file for your system from the [latest release](https://github.com/zerosize-audio/array/releases/latest), or [build the plugins](#building) yourself.
+The easy way is [Zerosize Audio Manager](https://github.com/zerosize-audio/manager#install), a free app for macOS, Windows and Linux: find Array in its list and press **INSTALL**. It puts the plugins where your DAW looks for them, clears the macOS download flag and offers each update.
+
+To install by hand, download the file for your system from the [latest release](https://github.com/zerosize-audio/array/releases/latest), or [build the plugins](#building) yourself.
 
 | System | File | Put the plugins in |
 | --- | --- | --- |
