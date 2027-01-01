@@ -6,7 +6,9 @@
 //! [`MAX_PARTIALS`] partials from the input and the side input, and moves between the two. Its
 //! cursors share the partials, which are dealt out to them in turn. Between the two halves the
 //! partials can be held, smeared over time, thinned out and stretched apart. A curve through
-//! their levels, the timbre, can move without them or stay where it is when they move.
+//! their levels, the timbre, can move without them or stay where it is when they move. For that
+//! the partials only say what goes where: [`Recast`] moves the input itself, unless SMEAR,
+//! SHAPE, a second input or a frozen cursor ask for oscillators.
 //!
 //! The oscillators run in banks of sixteen. Where the processor has AVX2, the same code runs in
 //! a second build that computes eight of them at once, with the same result to the last bit.
@@ -17,6 +19,7 @@ use std::f32::consts::{PI, TAU};
 use super::{Context, Frame, Process, Stereo};
 use crate::dsp::cursor::{Lanes, MAX_CURSORS, Rng, SUB_BLOCK, SimdLanes, stereo_gains};
 use crate::dsp::filter::{Glide, Ramp, Svf, floor, one_pole, sin_turns, svf_g};
+use crate::dsp::recast::{Move, Recast};
 use crate::dsp::spec::{Engine, knob::loris as k};
 use crate::dsp::stft::{BINS, Fft, HOP, History, SIZE, hann};
 
@@ -329,6 +332,11 @@ impl Tracker {
     }
 
     /// Follow up to `count` partials. New ones take the lanes that are quietest in `ringing`.
+    /// `copy` gets the frame's transform.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what the two trackers share is lent to them"
+    )]
     fn analyse(
         &mut self,
         fft: &mut Fft,
@@ -337,9 +345,14 @@ impl Tracker {
         sr: f32,
         count: usize,
         ringing: &Lanes<MAX_PARTIALS>,
+        copy: Option<&mut Recast>,
     ) {
         fft.forward(self.history.iter(), window, &mut self.spectrum);
         fft.forward(self.history.iter(), derivative, &mut self.derived);
+        if let Some(copy) = copy {
+            copy.spectrum.copy_from_slice(&self.spectrum);
+            copy.derived.copy_from_slice(&self.derived);
+        }
         for (p, v) in self.power.iter_mut().zip(&self.spectrum) {
             *p = v.norm_sqr();
         }
@@ -593,7 +606,8 @@ impl Analysis {
     }
 
     /// A frame is complete: find its partials, and head for those of the frame before.
-    fn hop(&mut self, wish: &Wish, sr: f32) {
+    /// `copy` gets the transform of the main input.
+    fn hop(&mut self, wish: &Wish, sr: f32, mut copy: Option<&mut Recast>) {
         let before = self.main.now.amp;
         for (tracker, ringing) in [
             (&mut self.main, &self.found.amp),
@@ -606,6 +620,7 @@ impl Analysis {
                 sr,
                 wish.count,
                 ringing,
+                copy.take(),
             );
         }
         self.leaving = self.heading;
@@ -938,6 +953,13 @@ pub struct Loris {
     last_x: SimdLanes,
     levels: SimdLanes,
     analysis: Box<Analysis>,
+    recast: Box<Recast>,
+    /// How much of `recast` is heard instead of the oscillators, and how many frames it has.
+    whole: f32,
+    whole_gain: Glide,
+    frames: usize,
+    /// How much of each partial its oscillator plays.
+    played: Lanes<MAX_PARTIALS>,
     morphing: bool,
     lanes: usize,
     fresh: bool,
@@ -964,6 +986,11 @@ impl Loris {
             last_x: Lanes::ZERO,
             levels: Lanes::ZERO,
             analysis: Box::new(Analysis::new()),
+            recast: Box::default(),
+            whole: 0.0,
+            whole_gain: Glide::default(),
+            frames: 0,
+            played: Lanes::splat(1.0),
             morphing: false,
             lanes: 1,
             fresh: true,
@@ -1015,6 +1042,78 @@ impl Loris {
         self.ring = (1.0 - react / 0.002).clamp(0.0, 1.0);
     }
 
+    /// Whether the sound can move in one piece. Everything else takes oscillators.
+    fn moves_whole(f: &Frame) -> bool {
+        let is_recast =
+            f.step(E, k::TIMBRE) == 1 || (0..f.lanes).any(|i| f.lane_knob(E, k::FORMANT, i) != 0.0);
+        let needs = [k::MORPH, k::SMEAR, k::SHAPE];
+        is_recast && needs.iter().all(|k| f.knobs[*k][0] == 0.0)
+    }
+
+    /// Move the newest frame of the main input as the cursors, STRETCH and KEEP ask.
+    fn move_whole(&mut self, f: &Frame, wish: &Wish) {
+        let heard = &self.analysis.main;
+        let to_hz = self.sr / SIZE as f32;
+        let sounding = &heard.order[..heard.sounding.max(1)];
+        let loudest = heard.now.amp.0.iter().copied().fold(FLOOR, f32::max);
+        let is_shared = f.step(E, k::PARTIALS) > 0;
+        let mut near = 0;
+        self.recast
+            .frame(heard.root / to_hz, f.step(E, k::TIMBRE) == 1, |place| {
+                let hz = place * to_hz;
+                // It goes with the nearest partial.
+                let off = |i: usize| (heard.now.hz[sounding[i]] - hz).abs();
+                while near + 1 < sounding.len() && off(near + 1) <= off(near) {
+                    near += 1;
+                }
+                let lane = sounding[near];
+                let cursor = if is_shared { lane % f.lanes } else { lane };
+                if cursor >= f.lanes || wish.held[lane] {
+                    return Move {
+                        group: None,
+                        ratio: 1.0,
+                        read: 1.0,
+                        gain: [0.0; 2],
+                    };
+                }
+                let rank = hz / heard.root;
+                let kept = kept(wish.keep, rank, heard.now.amp[lane] / loudest);
+                let gain = 10.0_f32.powf((f.y[cursor] - 0.5) * 2.4) * f.gain(E, cursor) * kept;
+                let stretch = if wish.stretch == 0.0 {
+                    1.0
+                } else {
+                    rank.max(0.1).powf(wish.stretch)
+                };
+                Move {
+                    group: (wish.stretch == 0.0).then_some(cursor),
+                    ratio: ((f.x[cursor] - 0.5) * 4.0).exp2() * stretch,
+                    read: (f.lane_knob(E, k::FORMANT, cursor) / -12.0).exp2(),
+                    gain: stereo_gains(lane, f.spread[cursor]).map(|side| side * gain),
+                }
+            });
+    }
+
+    /// Cross over between the oscillators and the sound in one piece, within a frame.
+    fn cross(&mut self, f: &Frame, moves_whole: bool) {
+        let step = if self.fresh {
+            1.0
+        } else {
+            SUB_BLOCK as f32 / HOP as f32
+        };
+        // At first it is made of too few frames, unless the input starts with it.
+        let is_ready = self.fresh || self.frames >= SIZE / HOP;
+        let to = if moves_whole && is_ready { 1.0 } else { 0.0 };
+        self.whole += (to - self.whole).clamp(-step, step);
+        self.whole_gain.aim(self.whole, self.fresh);
+        let is_shared = f.step(E, k::PARTIALS) > 0;
+        for (p, played) in self.played.0.iter_mut().enumerate() {
+            let cursor = if is_shared { p % f.lanes } else { p };
+            let is_held = cursor < f.lanes && f.flag[cursor];
+            let to = if is_held { 1.0 } else { 1.0 - self.whole };
+            *played += (to - *played).clamp(-step, step);
+        }
+    }
+
     fn control_morph(&mut self, f: &Frame) {
         let (from, to) = (&self.analysis.leaving, &self.analysis.heading);
         // Where the partials are at the end of this sub-block, on the way from one frame's to
@@ -1027,7 +1126,11 @@ impl Loris {
             gain[i] = 10.0_f32.powf((f.y[i] - 0.5) * 2.4) * f.gain(E, i);
         }
         let is_shared = f.step(E, k::PARTIALS) > 0;
-        let recast = self.analysis.recast(f, t, &gain);
+        let recast = if self.whole < 1.0 || self.played.0.iter().any(|v| *v > 0.0) {
+            self.analysis.recast(f, t, &gain)
+        } else {
+            None
+        };
         for (b, bank) in self.banks.iter_mut().enumerate() {
             let range = b * N..(b + 1) * N;
             let is_silent = |p: &Partials| p.amp.0[range.clone()].iter().all(|a| *a == 0.0);
@@ -1043,7 +1146,7 @@ impl Loris {
                 let pick = |a: f32, b: f32| if is_new { b } else { mix(a, b) };
                 hz[i] = pick(from.hz[p], to.hz[p]);
                 noise[i] = pick(from.noise[p], to.noise[p]);
-                amp[i] = mix(from.amp[p], to.amp[p]);
+                amp[i] = mix(from.amp[p], to.amp[p]) * self.played[p];
                 let cursor = if is_shared { p % f.lanes } else { p };
                 if cursor < f.lanes {
                     hz[i] *= ratio[cursor];
@@ -1124,6 +1227,13 @@ impl Loris {
             let head = self.headroom.tick();
             *out = mix.map(|lanes| lanes.sum() * head);
         }
+        if self.morphing && self.frames > 0 {
+            for out in out {
+                let gain = self.whole_gain.tick();
+                let moved = self.recast.pop();
+                *out = std::array::from_fn(|side| out[side] + moved[side] * gain);
+            }
+        }
     }
 
     #[cfg(target_arch = "x86_64")]
@@ -1136,6 +1246,8 @@ impl Loris {
 impl Process for Loris {
     fn reset(&mut self) {
         self.analysis.reset();
+        self.recast.reset();
+        self.frames = 0;
         self.filter = Svf::default();
         self.env = Lanes::ZERO;
         self.levels = Lanes::ZERO;
@@ -1149,6 +1261,7 @@ impl Process for Loris {
         self.morphing = cx.spectral;
         self.lanes = f.lanes;
         if self.morphing {
+            let moves_whole = Self::moves_whole(f);
             if self.analysis.fill >= HOP {
                 self.analysis.fill -= HOP;
                 let step = f.step(E, k::PARTIALS);
@@ -1163,8 +1276,20 @@ impl Process for Loris {
                         cursor < f.lanes && f.flag[cursor]
                     }),
                 };
-                self.analysis.hop(&wish, self.sr);
+                let is_used = moves_whole || self.whole > 0.0;
+                let copy = is_used.then_some(&mut *self.recast);
+                self.analysis.hop(&wish, self.sr, copy);
+                if is_used {
+                    if self.frames == 0 {
+                        self.recast.reset();
+                    }
+                    self.frames += 1;
+                    self.move_whole(f, &wish);
+                } else {
+                    self.frames = 0;
+                }
             }
+            self.cross(f, moves_whole);
             self.control_morph(f);
         } else {
             for i in 0..N {
@@ -1559,17 +1684,92 @@ mod tests {
 
     #[test]
     fn timbre_and_pitch_move_apart() {
-        let fifth = 150.0 * 2.0_f64.powf(7.0 / 12.0);
-        let near = |is: f64, hz: f64| assert!((is / hz).log2().abs() < 0.1, "{is} for {hz}");
-        let found = formant(&[], 0.0, 150.0);
-        near(found, 1000.0);
+        let fifth = 2.0_f64.powf(7.0 / 12.0);
+        // What harmonics of `hz` make of a formant that has moved by `by`.
+        let near = |is: f64, hz: f64, by: f64| {
+            let (mut sum, mut all) = (0.0, 0.0);
+            for h in 1..=30 {
+                let hz = hz * f64::from(h);
+                let level = (-((hz / by / 1000.0).log2() * 2.5).powi(2)).exp() + 0.01;
+                (sum, all) = (sum + level * level * hz.log2(), all + level * level);
+            }
+            let want = (sum / all).exp2();
+            assert!((is / want).log2().abs() < 0.1, "{is} for {want}");
+        };
+        near(formant(&[], 0.0, 150.0), 150.0, 1.0);
         // With the pitch, without it, and without the pitch.
-        near(formant(&[], 7.0, fifth), 1500.0);
-        near(formant(&[(k::TIMBRE, 1.0)], 7.0, fifth), 1000.0);
-        near(formant(&[(k::FORMANT, 7.0)], 0.0, 150.0), 1500.0);
-        near(formant(&[(k::FORMANT, -7.0)], 0.0, 150.0), 667.0);
+        let high = 150.0 * fifth;
+        near(formant(&[], 7.0, high), high, fifth);
+        near(formant(&[(k::TIMBRE, 1.0)], 7.0, high), high, 1.0);
+        near(formant(&[(k::FORMANT, 7.0)], 0.0, 150.0), 150.0, fifth);
+        near(
+            formant(&[(k::FORMANT, -7.0)], 0.0, 150.0),
+            150.0,
+            fifth.recip(),
+        );
         // Nothing moves, so nothing changes.
-        near(formant(&[(k::TIMBRE, 1.0)], 0.0, 150.0), found);
+        near(formant(&[(k::TIMBRE, 1.0)], 0.0, 150.0), 150.0, 1.0);
+    }
+
+    /// By how many dB `out` is off a mono `input` that comes late.
+    fn residue(out: &[f32], input: &[Stereo], from: usize) -> f32 {
+        let want = |i: usize| input[i - SIZE][0] * std::f32::consts::FRAC_1_SQRT_2;
+        let off: Vec<f32> = (from..out.len()).map(|i| out[i] - want(i)).collect();
+        20.0 * (rms(&off) / rms(&out[from..])).log10()
+    }
+
+    #[test]
+    fn a_timbre_that_stays_costs_nothing_while_nothing_moves() {
+        // Noise is what oscillators cannot play.
+        let input: Vec<Stereo> = noise(48_000, 8).iter().map(|s| [s[0]; 2]).collect();
+        let out = with(&[(k::TIMBRE, 1.0)], &input);
+        assert!(residue(&out, &input, 2 * SIZE) < -80.0);
+        assert!(residue(&with(&[], &input), &input, 2 * SIZE) > -10.0);
+    }
+
+    #[test]
+    fn the_sound_crosses_over_to_one_piece_and_back() {
+        let input = harmonics();
+        let cx = Context {
+            spectral: true,
+            ..context(SR)
+        };
+        let off = shared(1, 64);
+        let mut on = off;
+        on.knobs[k::TIMBRE] = SimdLanes::splat(1.0);
+        let mut l = Loris::new(SR);
+        l.reset();
+        let out = left(&render_with(&mut l, &input, &input, |b| {
+            let is_on = (b * SUB_BLOCK / 12_000) % 2 == 1;
+            (if is_on { on } else { off }, cx)
+        }));
+        let peak = |x: &[f32]| x.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+        let whole = peak(&left(&input));
+        for (i, part) in out.chunks(1000).enumerate().skip(5) {
+            assert!(rms(part) > 0.05 && peak(part) < whole, "{i}: {}", rms(part));
+        }
+    }
+
+    #[test]
+    fn a_frozen_cursor_rings_on_while_the_others_move_whole() {
+        let mut input = harmonics();
+        input[24_000..].fill([0.0; 2]);
+        let cx = Context {
+            spectral: true,
+            ..context(SR)
+        };
+        let mut f = shared(2, 64);
+        f.knobs[k::TIMBRE] = SimdLanes::splat(1.0);
+        let mut l = Loris::new(SR);
+        l.reset();
+        let out = left(&render_with(&mut l, &input, &input, |b| {
+            let mut f = f;
+            f.flag[0] = b * SUB_BLOCK > 16_000;
+            (f, cx)
+        }));
+        let before = rms(&out[8000..14_000]);
+        let after = rms(&out[40_000..]);
+        assert!((0.1..0.98).contains(&(after / before)), "{before} {after}");
     }
 
     #[test]

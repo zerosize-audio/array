@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use array::dsp::engines::Stereo;
 use array::dsp::mod_dag::{Connection, Dest, Origin, Target, Trigger};
-use array::dsp::spec::{Engine, LatencyRegime, Topology};
+use array::dsp::spec::{Engine, LatencyRegime, Topology, knob};
 use array::dsp::{Event, Processor, Telemetry};
 use array::params::ArrayParams;
 use array::shared::Shared;
@@ -97,6 +97,10 @@ fn processing_never_allocates() {
                 for (s, slot) in live.scene.slots.iter_mut().enumerate() {
                     slot.engine = Engine::ALL[(s * 2 + shift) % Engine::ALL.len()];
                     slot.knobs = slot.engine.default_knobs();
+                    if slot.engine == Engine::Loris && shift % 2 == 1 {
+                        // The input moves in one piece.
+                        slot.knobs[knob::loris::TIMBRE] = 1.0;
+                    }
                 }
                 if shift == 3 {
                     shared.edit(|p| p.grid[4] = Some(Box::new(live.scene)));

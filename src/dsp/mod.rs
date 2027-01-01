@@ -11,6 +11,7 @@ pub mod extract;
 pub mod filter;
 pub mod mod_dag;
 pub mod patchbay;
+pub mod recast;
 pub mod ring;
 pub mod scene;
 pub mod spec;
