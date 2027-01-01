@@ -169,7 +169,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "PARTIAL DRIFT",
         "Your sound rebuilt from sixteen partials that come loose. M1: looser.",
-        (1.0, 7.4),
+        (2.0, 5.2),
         || {
             serial([
                 loris(each(16, |_| [632.46, 50.0, 1.0]))

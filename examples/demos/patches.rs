@@ -33,7 +33,7 @@ pub const PATCHES: [Factory; 20] = [
     Factory::new(
         "VOICE TO GUITAR",
         "The partials of a voice turn into those of a guitar.",
-        (-8.6, 5.1),
+        (-6.6, 5.1),
         voice_to_guitar,
     ),
     Factory::new(

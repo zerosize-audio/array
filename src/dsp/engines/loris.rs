@@ -76,6 +76,8 @@ impl Partials {
 /// From a bin's magnitude to a sine's amplitude: a Hann window halves it, a real transform splits
 /// it again.
 const SCALE: f32 = 4.0 / SIZE as f32;
+/// The least peaks to look at, however few partials play.
+const SEEN: usize = 32;
 /// Rounds of measuring close partials against each other.
 const SWEEPS: usize = 3;
 /// Further away than this many bins a partial is too weak to disturb another.
@@ -201,26 +203,6 @@ impl Tracker {
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .filter(|(_, ratio)| *ratio < SAME_PARTIAL)
             .map(|(i, _)| i)
-    }
-
-    /// The partial that peaks in `bin`, if it has the bins around it to itself.
-    fn measure(&self, bin: usize, sr: f32) -> Partial {
-        let power = self.power[bin];
-        let hz = (bin as f32 + self.offset(bin)) * sr / SIZE as f32;
-        let sum = |r: usize| -> f32 {
-            self.power[bin.saturating_sub(r)..=(bin + r).min(BINS - 1)]
-                .iter()
-                .sum()
-        };
-        // The main lobe spans two bins on either side.
-        let lobe = sum(2);
-        let around = sum(6);
-        [
-            hz,
-            // Scalloping: a partial between two bins peaks lower than its amplitude.
-            power.sqrt() * SCALE * (lobe / power / 1.5).sqrt(),
-            ((around - lobe) / around * 2.0).clamp(0.0, 1.0),
-        ]
     }
 
     /// How far from `bin` the partial in it lies, in bins.
@@ -360,19 +342,19 @@ impl Tracker {
         for (p, v) in self.power.iter_mut().zip(&self.spectrum) {
             *p = v.norm_sqr();
         }
-        let is_dense = count > N;
+        // The side of a strong partial has peaks too, which are told apart later. They must not
+        // take the place of a partial.
+        let seen = count.max(SEEN);
         // The strongest local maxima, by insertion into a short sorted list.
         let mut peaks = [(0.0_f32, 0_usize); MAX_PARTIALS];
         let mut found = 0;
-        // The side of a strong partial has peaks too. Among many they are told apart later.
-        let far = if is_dense { 0.1 } else { 1.0 };
         for (i, p) in self.power.array_windows::<5>().enumerate() {
-            let is_peak = p[2] > p[1] && p[2] >= p[3] && p[2] > far * p[0] && p[2] > far * p[4];
-            if !is_peak || (found == count && p[2] <= peaks[count - 1].0) {
+            let is_peak = p[2] > p[1] && p[2] >= p[3] && p[2] > 0.1 * p[0] && p[2] > 0.1 * p[4];
+            if !is_peak || (found == seen && p[2] <= peaks[seen - 1].0) {
                 continue;
             }
             let at = peaks[..found].partition_point(|q| q.0 > p[2]);
-            found = (found + 1).min(count);
+            found = (found + 1).min(seen);
             peaks[at..found].rotate_right(1);
             peaks[at] = (p[2], i + 2);
         }
@@ -389,36 +371,23 @@ impl Tracker {
         let mut unmatched = 0;
         let audible = (FLOOR * SIZE as f32 / 4.0).powi(2);
         let found = peaks[..found].partition_point(|p| p.0 >= audible);
-        let dense = if is_dense {
-            self.resolve(&peaks[..found], sr)
-        } else {
-            [[0.0; 3]; MAX_PARTIALS]
-        };
-        for (i, &(_, bin)) in peaks[..found].iter().enumerate() {
-            let mut partial = if is_dense {
-                dense[i]
-            } else {
-                self.measure(bin, sr)
-            };
-            if partial[1] == 0.0 {
-                continue;
+        let partials = self.resolve(&peaks[..found], sr);
+        let real = partials[..found].iter().filter(|p| p[1] > 0.0);
+        for &[hz, mut amp, mut noise] in real.take(count) {
+            let lane = self.nearest(hz, &taken);
+            if let Some(lane) = lane {
+                // One frame cannot tell noise from an attack, a decay or a close neighbour:
+                // all of them bend the lobe. Two can, because only noise wanders.
+                let bins = (hz - self.now.hz[lane]).abs() * SIZE as f32 / sr;
+                self.stray[lane] = ((bins - 0.1) / 0.4).clamp(0.0, 1.0);
+                // What does not fit a steady tone belongs to something else.
+                amp *= (1.0 - noise * (1.0 - self.stray[lane])).sqrt();
+                noise *= self.stray[lane];
             }
-            let lane = self.nearest(partial[0], &taken);
-            if is_dense {
-                if let Some(lane) = lane {
-                    // One frame cannot tell noise from an attack, a decay or a close neighbour:
-                    // all of them bend the lobe. Two can, because only noise wanders.
-                    let bins = (partial[0] - self.now.hz[lane]).abs() * SIZE as f32 / sr;
-                    self.stray[lane] = ((bins - 0.1) / 0.4).clamp(0.0, 1.0);
-                    // What does not fit a steady tone belongs to something else.
-                    partial[1] *= (1.0 - partial[2] * (1.0 - self.stray[lane])).sqrt();
-                    partial[2] *= self.stray[lane];
-                }
-                // The fit passes some of any noise for a tone.
-                partial[2] = (partial[2] * 2.0).min(1.0);
-                // An oscillator with noise `b` has 1 + b times the power of a pure one.
-                partial[1] /= (1.0 + partial[2]).sqrt();
-            }
+            // The fit passes some of any noise for a tone.
+            noise = (noise * 2.0).min(1.0);
+            // An oscillator with noise `b` has 1 + b times the power of a pure one.
+            let partial = [hz, amp / (1.0 + noise).sqrt(), noise];
             if let Some(lane) = lane {
                 taken[lane] = true;
                 next.put(lane, partial);
@@ -930,11 +899,9 @@ impl Loris {
                 }
             }
             bank.widen(self.sr, |i| {
-                if is_shared {
-                    NARROW_HZ + (NOISE_HZ - NARROW_HZ) * noise[i] * noise[i]
-                } else {
-                    NOISE_HZ
-                }
+                // Sixteen that each have a cursor are too few to fill a noisy sound if narrow.
+                let narrow = if is_shared { NARROW_HZ } else { NOISE_HZ };
+                narrow + (NOISE_HZ - narrow) * noise[i] * noise[i]
             });
             bank.aim(&hz, &amp, &noise, self.sr, self.fresh);
         }
@@ -1440,12 +1407,15 @@ mod tests {
                 [v as f32 * 0.2; 2]
             })
             .collect();
-        let out = with(&[], &input);
-        for h in 1..=12_u32 {
-            let hz = 70.0 * f64::from(h);
-            let share = std::f64::consts::SQRT_2 * tone(&out[24_000..], hz, 48e3)
-                / tone(&left(&input)[24_000..], hz, 48e3);
-            assert!((0.8..1.25).contains(&share), "harmonic {h}: {share}");
+        // All sixteen cursors, with one partial each, and one cursor that has them all.
+        for f in [shared(16, N), shared(1, 64)] {
+            let out = left(&rebuild(&mut Loris::new(SR), &f, &input));
+            for h in 1..=12_u32 {
+                let hz = 70.0 * f64::from(h);
+                let share = std::f64::consts::SQRT_2 * tone(&out[24_000..], hz, 48e3)
+                    / tone(&left(&input)[24_000..], hz, 48e3);
+                assert!((0.8..1.25).contains(&share), "harmonic {h}: {share}");
+            }
         }
     }
 
@@ -1459,23 +1429,24 @@ mod tests {
                 [v as f32 * 0.3; 2]
             })
             .collect();
-        let mut l = Loris::new(SR);
-        let mut most = 0.0_f32;
         let cx = Context {
             spectral: true,
             ..context(SR)
         };
-        let f = shared(1, 64);
-        l.reset();
-        for x in input.chunks(SUB_BLOCK) {
-            l.control(&f, &cx);
-            l.process(x, x, &mut vec![[0.0; 2]; x.len()]);
-            let p = l.analysis.heading;
-            for i in 0..MAX_PARTIALS {
-                most = most.max(p.amp[i] * p.noise[i].sqrt());
+        for f in [shared(16, N), shared(1, 64)] {
+            let mut l = Loris::new(SR);
+            let mut most = 0.0_f32;
+            l.reset();
+            for x in input.chunks(SUB_BLOCK) {
+                l.control(&f, &cx);
+                l.process(x, x, &mut vec![[0.0; 2]; x.len()]);
+                let p = l.analysis.heading;
+                for i in 0..MAX_PARTIALS {
+                    most = most.max(p.amp[i] * p.noise[i].sqrt());
+                }
             }
+            assert!(most < 0.003, "hiss at {most}");
         }
-        assert!(most < 0.003, "hiss at {most}");
     }
 
     #[test]

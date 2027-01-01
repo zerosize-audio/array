@@ -60,7 +60,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SPLICED TWINS",
         "Partials between the input and the sidechain. M1: from one to the other.",
-        (-2.8, 5.1),
+        (0.3, 5.1),
         || {
             serial([
                 loris(each(16, |_| [632.46, 50.0, 1.0]))
