@@ -1,70 +1,287 @@
 //! Open the plugin's real editor in a window of its own, with a sound running through it.
 //!
-//! `cargo run --example window -- [seconds]`, Linux with X11 only.
+//! `cargo run --example window -- [seconds]`, Linux with X11 and macOS only. With `check` for the
+//! seconds it moves the pointer over a button and away, and fails if the editor then stops drawing.
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "support/clap.rs"]
 mod clap;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// A window of the system that the editor can live in.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+trait Desk: Sized {
+    fn open(size: (u32, u32)) -> Outcome<Self>;
+    fn handle(&self) -> clap_sys::ext::gui::clap_window;
+    fn resize(&self, size: (u32, u32)) -> Outcome;
+    /// Move the pointer to this place, as parts of the window from its top left.
+    fn point(&self, x: f64, y: f64) -> Outcome;
+    /// Let the system work for this long.
+    fn run(&self, time: std::time::Duration);
+    /// Allow for a computer without a graphics card, such as those that run the checks.
+    fn without_graphics_card() {}
+}
+
 #[cfg(target_os = "linux")]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+mod desk {
+    use std::time::Duration;
+
+    use clap_sys::ext::gui::{CLAP_WINDOW_API_X11, clap_window, clap_window_handle};
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{
+        AtomEnum, ConfigureWindowAux, ConnectionExt, CreateWindowAux, PropMode, WindowClass,
+    };
+    use x11rb::rust_connection::RustConnection;
+    use x11rb::wrapper::ConnectionExt as _;
+
+    use super::{Desk, Outcome};
+
+    pub struct Window {
+        x: RustConnection,
+        id: u32,
+    }
+
+    impl Desk for Window {
+        fn open((w, h): (u32, u32)) -> Outcome<Self> {
+            let (x, screen) = x11rb::connect(None)?;
+            let root = &x.setup().roots[screen];
+            let id = x.generate_id()?;
+            let (kind, aux) = (WindowClass::INPUT_OUTPUT, CreateWindowAux::new());
+            let (depth, visual) = (root.root_depth, root.root_visual);
+            x.create_window(
+                depth, id, root.root, 0, 0, w as u16, h as u16, 0, kind, visual, &aux,
+            )?
+            .check()?;
+            x.change_property8(
+                PropMode::REPLACE,
+                id,
+                AtomEnum::WM_NAME,
+                AtomEnum::STRING,
+                b"Array",
+            )?;
+            x.map_window(id)?.check()?;
+            Ok(Self { x, id })
+        }
+
+        fn handle(&self) -> clap_window {
+            let specific = clap_window_handle {
+                x11: u64::from(self.id),
+            };
+            clap_window {
+                api: CLAP_WINDOW_API_X11.as_ptr(),
+                specific,
+            }
+        }
+
+        fn resize(&self, (w, h): (u32, u32)) -> Outcome {
+            let size = ConfigureWindowAux::new().width(w).height(h);
+            Ok(self.x.configure_window(self.id, &size)?.check()?)
+        }
+
+        fn point(&self, x: f64, y: f64) -> Outcome {
+            let size = self.x.get_geometry(self.id)?.reply()?;
+            let [x, y] =
+                [(x, size.width), (y, size.height)].map(|(at, of)| (at * f64::from(of)) as i16);
+            Ok(self
+                .x
+                .warp_pointer(x11rb::NONE, self.id, 0, 0, 0, 0, x, y)?
+                .check()?)
+        }
+
+        fn run(&self, time: Duration) {
+            std::thread::sleep(time);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod desk {
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    use clap_sys::ext::gui::{CLAP_WINDOW_API_COCOA, clap_window, clap_window_handle};
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{MainThreadMarker, MainThreadOnly, sel};
+    use objc2_app_kit::{
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventMask,
+        NSEventModifierFlags, NSEventType, NSWindow, NSWindowStyleMask,
+    };
+    use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, ns_string};
+
+    use super::{Desk, Outcome};
+
+    type InitFormat =
+        unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *const u32) -> *mut AnyObject;
+    static INIT_FORMAT: OnceLock<InitFormat> = OnceLock::new();
+
+    /// `-[NSOpenGLPixelFormat initWithAttributes:]`, without the demand for a graphics card.
+    unsafe extern "C-unwind" fn init_format(
+        this: *mut AnyObject,
+        name: Sel,
+        wanted: *const u32,
+    ) -> *mut AnyObject {
+        const ACCELERATED: u32 = 73;
+        let mut list = Vec::new();
+        // SAFETY: the list ends with a zero, and the original has the same signature.
+        unsafe {
+            let mut at = wanted;
+            while *at != 0 {
+                list.extend((*at != ACCELERATED).then_some(*at));
+                at = at.add(1);
+            }
+            list.push(0);
+            INIT_FORMAT.get().expect("the original")(this, name, list.as_ptr())
+        }
+    }
+
+    pub struct Window {
+        app: Retained<NSApplication>,
+        window: Retained<NSWindow>,
+    }
+
+    impl Desk for Window {
+        fn open((w, h): (u32, u32)) -> Outcome<Self> {
+            let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+            let app = NSApplication::sharedApplication(main);
+            app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+            app.finishLaunching();
+            let rect = NSRect::new(
+                NSPoint::new(0.0, 0.0),
+                NSSize::new(f64::from(w), f64::from(h)),
+            );
+            // SAFETY: it is not released when closed, so that `Retained` is its only owner.
+            let window = unsafe {
+                let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+                    NSWindow::alloc(main),
+                    rect,
+                    NSWindowStyleMask::Titled,
+                    NSBackingStoreType::Buffered,
+                    false,
+                );
+                window.setReleasedWhenClosed(false);
+                window
+            };
+            window.setTitle(ns_string!("Array"));
+            window.makeKeyAndOrderFront(None);
+            Ok(Self { app, window })
+        }
+
+        fn without_graphics_card() {
+            let format = AnyClass::get(c"NSOpenGLPixelFormat").expect("AppKit has it");
+            let init = format
+                .instance_method(sel!(initWithAttributes:))
+                .expect("and its init");
+            // SAFETY: both have the signature of `initWithAttributes:`. No window is open yet.
+            unsafe {
+                INIT_FORMAT
+                    .get_or_init(|| std::mem::transmute::<Imp, InitFormat>(init.implementation()));
+                init.set_implementation(std::mem::transmute::<InitFormat, Imp>(init_format));
+            }
+        }
+
+        fn handle(&self) -> clap_window {
+            let view = self.window.contentView().expect("a window has a view");
+            let specific = clap_window_handle {
+                cocoa: Retained::as_ptr(&view).cast_mut().cast(),
+            };
+            clap_window {
+                api: CLAP_WINDOW_API_COCOA.as_ptr(),
+                specific,
+            }
+        }
+
+        fn resize(&self, (w, h): (u32, u32)) -> Outcome {
+            self.window
+                .setContentSize(NSSize::new(f64::from(w), f64::from(h)));
+            Ok(())
+        }
+
+        fn point(&self, x: f64, y: f64) -> Outcome {
+            let view = self.window.contentView().ok_or("no view")?;
+            let size = view.frame().size;
+            let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                NSEventType::MouseMoved,
+                NSPoint::new(x * size.width, (1.0 - y) * size.height),
+                NSEventModifierFlags::empty(),
+                0.0,
+                self.window.windowNumber(),
+                None,
+                0,
+                0,
+                0.0,
+            )
+            .ok_or("no event")?;
+            // Straight to the editor: the system sends it only what the real pointer does.
+            view.subviews()
+                .firstObject()
+                .ok_or("no editor")?
+                .mouseMoved(&event);
+            Ok(())
+        }
+
+        fn run(&self, time: Duration) {
+            let until = NSDate::dateWithTimeIntervalSinceNow(time.as_secs_f64());
+            // SAFETY: the mode is a constant of the system.
+            let mode = unsafe { NSDefaultRunLoopMode };
+            while let Some(event) = self.app.nextEventMatchingMask_untilDate_inMode_dequeue(
+                NSEventMask::Any,
+                Some(&until),
+                mode,
+                true,
+            ) {
+                self.app.sendEvent(&event);
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn main() -> Outcome {
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
+    use array::ui::FRAMES;
     use clap::Instance;
-    use clap_sys::ext::gui::{
-        CLAP_EXT_GUI, CLAP_WINDOW_API_X11, clap_plugin_gui, clap_window, clap_window_handle,
-    };
-    use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::{
-        ConfigureWindowAux, ConnectionExt, CreateWindowAux, WindowClass,
-    };
-    use x11rb::wrapper::ConnectionExt as _;
+    use clap_sys::ext::gui::{CLAP_EXT_GUI, clap_plugin_gui};
+    use desk::Window;
 
-    let seconds = std::env::args()
-        .nth(1)
-        .map_or(Ok(60.0), |s| s.parse::<f32>())?;
+    /// The check: when the pointer goes where, and the seconds in which frames are counted.
+    const MOVES: [(f64, (f64, f64)); 2] = [(1.0, (0.955, 0.03)), (1.5, (0.5, 0.885))];
+    const COUNTED: std::ops::Range<usize> = 3..6;
+
+    let word = std::env::args().nth(1);
+    let is_check = word.as_deref() == Some("check");
+    let seconds = match word {
+        Some(s) if !is_check => s.parse()?,
+        _ if is_check => COUNTED.end as f64,
+        _ => 60.0,
+    };
+    if is_check {
+        clap::alone();
+        Window::without_graphics_card();
+    }
     let p = Instance::new(c"com.zerosize-audio.array", 48_000.0);
     let gui: &clap_plugin_gui = p.extension(CLAP_EXT_GUI).ok_or("no editor")?;
-    let api = CLAP_WINDOW_API_X11.as_ptr();
 
-    let (x, screen) = x11rb::connect(None)?;
-    let root = &x.setup().roots[screen];
-    let window = x.generate_id()?;
+    let (mut w, mut h) = (0, 0);
+    let api = if cfg!(target_os = "macos") {
+        clap_sys::ext::gui::CLAP_WINDOW_API_COCOA
+    } else {
+        clap_sys::ext::gui::CLAP_WINDOW_API_X11
+    };
     // SAFETY: called in the order CLAP asks for, on the thread that made the plugin.
     unsafe {
-        assert!(gui.create.expect("create")(p.0, api, false));
-        let (mut w, mut h) = (0, 0);
+        assert!(gui.create.expect("create")(p.0, api.as_ptr(), false));
         assert!(gui.get_size.expect("get_size")(p.0, &raw mut w, &raw mut h));
-        println!("the editor asks for {w}x{h}");
-        x.create_window(
-            root.root_depth,
-            window,
-            root.root,
-            0,
-            0,
-            w as u16,
-            h as u16,
-            0,
-            WindowClass::INPUT_OUTPUT,
-            root.root_visual,
-            &CreateWindowAux::new(),
-        )?
-        .check()?;
-        x.change_property8(
-            x11rb::protocol::xproto::PropMode::REPLACE,
-            window,
-            x11rb::protocol::xproto::AtomEnum::WM_NAME,
-            x11rb::protocol::xproto::AtomEnum::STRING,
-            b"Array",
-        )?;
-        x.map_window(window)?.check()?;
-        let parent = clap_window {
-            api,
-            specific: clap_window_handle {
-                x11: u64::from(window),
-            },
-        };
+    }
+    println!("the editor asks for {w}x{h}");
+    let window = Window::open((w, h))?;
+    let parent = window.handle();
+    // SAFETY: as above, and the window outlives the editor.
+    unsafe {
         assert!(gui.set_parent.expect("set_parent")(p.0, &raw const parent));
         gui.show.expect("show")(p.0);
     }
@@ -72,11 +289,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The audio on this thread too, in real time.
     let start = Instant::now();
     let mut phase = 0.0_f32;
-    for block in 0_u32.. {
-        let at = f64::from(block) * 512.0 / 48_000.0;
-        if at > f64::from(seconds) {
+    let mut moves = MOVES.iter().filter(|_| is_check).peekable();
+    // The frames that there were at the start of each second.
+    let mut marks: Vec<u32> = Vec::new();
+    let mut block = 0_u32;
+    loop {
+        let now = start.elapsed().as_secs_f64();
+        if marks.len() <= now as usize {
+            marks.resize(now as usize + 1, FRAMES.load(Ordering::Relaxed));
+        }
+        if now >= seconds {
             break;
         }
+        if let Some((_, (x, y))) = moves.next_if(|(when, _)| *when <= now) {
+            window.point(*x, *y)?;
+        }
+        let at = f64::from(block) * 512.0 / 48_000.0;
+        if at > now {
+            window.run(Duration::from_secs_f64(at - now));
+            continue;
+        }
+        // What a slow frame made late is left out, so that the system gets its time.
+        block = (now * 48_000.0 / 512.0) as u32 + 1;
         let hz = [220.0, 330.0, 440.0, 262.0][(at * 3.0) as usize % 4];
         let envelope = (-5.0 * (at * 3.0).fract()).exp() as f32;
         let tone: Vec<f32> = (0..512)
@@ -96,20 +330,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if size != 0 {
             let (w, h) = ((size >> 32) as u32, size as u32);
             println!("the editor asks for {w}x{h}");
-            x.configure_window(window, &ConfigureWindowAux::new().width(w).height(h))?
-                .check()?;
+            window.resize((w, h))?;
             // SAFETY: the editor was made above, on this thread.
             unsafe { gui.set_size.expect("set_size")(p.0, w, h) };
         }
-        std::thread::sleep(Duration::from_secs_f64(at).saturating_sub(start.elapsed()));
     }
+    let frames = FRAMES.load(Ordering::Relaxed);
     // SAFETY: the editor was made above.
     unsafe { gui.destroy.expect("destroy")(p.0) };
-    println!("closed");
+    println!("closed after {frames} frames");
+    if is_check {
+        let counts: Vec<u32> = marks.windows(2).map(|m| m[1] - m[0]).collect();
+        println!(
+            "frames in each second: {counts:?}, with the pointer at rest from {}",
+            COUNTED.start
+        );
+        // Slow machines without a graphics card draw few, but must not stop.
+        if counts[COUNTED].iter().any(|&n| n < 4) {
+            return Err("the editor stopped drawing".into());
+        }
+    }
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn main() {
-    eprintln!("this example needs X11");
+    eprintln!("this example needs X11 or macOS");
 }
