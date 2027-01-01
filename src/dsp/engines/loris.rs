@@ -14,12 +14,12 @@
 //! a second build that computes eight of them at once, with the same result to the last bit.
 
 use realfft::num_complex::Complex32;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 use super::{Context, Frame, Process, Stereo};
 use crate::dsp::cursor::{Lanes, MAX_CURSORS, Rng, SUB_BLOCK, SimdLanes, stereo_gains};
 use crate::dsp::filter::{Glide, Ramp, Svf, floor, one_pole, sin_turns, svf_g};
-use crate::dsp::recast::{Move, Recast};
+use crate::dsp::recast::{Move, REACH, Recast, Sine, is_harmonic};
 use crate::dsp::spec::{Engine, knob::loris as k};
 use crate::dsp::stft::{BINS, Fft, HOP, History, SIZE, hann};
 
@@ -84,55 +84,6 @@ const SCALE: f32 = 4.0 / SIZE as f32;
 const SEEN: usize = 32;
 /// Rounds of measuring close partials against each other.
 const SWEEPS: usize = 3;
-/// Further away than this many bins a partial is too weak to disturb another.
-const REACH: usize = 8;
-
-/// A steady sine as the transform sees it.
-#[derive(Clone, Copy)]
-struct Sine {
-    bin: usize,
-    /// Its pitch, in bins.
-    place: f32,
-    amp: Complex32,
-    /// `sin(PI * place)`, which every bin needs.
-    turn: f32,
-}
-
-impl Sine {
-    fn new(bin: usize, place: f32) -> Self {
-        Self {
-            bin,
-            place,
-            amp: Complex32::default(),
-            turn: (PI * place).sin(),
-        }
-    }
-
-    /// The transform of a Hann window around `place`, in bin `k`. Its sign alternates from bin to
-    /// bin.
-    fn at(&self, k: usize) -> f32 {
-        let u = k as f32 - self.place;
-        let sign = if k.is_multiple_of(2) { 1.0 } else { -1.0 };
-        if u.abs() < 1e-3 {
-            sign
-        } else if (u.abs() - 1.0).abs() < 1e-3 {
-            0.5 * sign
-        } else {
-            -self.turn / (PI * u * (1.0 - u * u))
-        }
-    }
-}
-
-impl std::ops::Neg for Sine {
-    type Output = Self;
-
-    fn neg(self) -> Self {
-        Self {
-            amp: -self.amp,
-            ..self
-        }
-    }
-}
 
 /// Finds the strongest partials of a stream and keeps each on its lane while it lasts.
 struct Tracker {
@@ -151,6 +102,8 @@ struct Tracker {
     stray: Lanes<MAX_PARTIALS>,
     /// The pitch whose multiples the partials are, as far as they have one.
     root: f32,
+    /// Every sine of the last frame, loud or not. `spectrum` holds what they leave.
+    sines: Vec<Sine>,
 }
 
 impl Tracker {
@@ -165,6 +118,7 @@ impl Tracker {
             sounding: 0,
             stray: Lanes::splat(1.0),
             root: 100.0,
+            sines: Vec::with_capacity(MAX_PARTIALS),
         }
     }
 
@@ -267,6 +221,8 @@ impl Tracker {
         }
         // Next to a much stronger one it is what the fit left of that.
         let sines = &sines[..bins.len()];
+        self.sines.clear();
+        self.sines.extend_from_slice(sines);
         for (sine, partial) in sines.iter().zip(&mut out) {
             let hides = |o: &Sine| {
                 (o.place - sine.place).abs() < 4.0 && o.amp.norm() * 0.1 > sine.amp.norm()
@@ -329,6 +285,19 @@ impl Tracker {
             }
         }
         self.root = best.1;
+    }
+
+    /// Whether the partials are the harmonics of one pitch and not those of a chord.
+    fn is_one_pitch(&self) -> bool {
+        let (mut fits, mut all) = (0.0, 0.0);
+        for &i in &self.order[..self.sounding] {
+            let power = self.now.amp[i] * self.now.amp[i];
+            all += power;
+            if is_harmonic(self.now.hz[i] / self.root) {
+                fits += power;
+            }
+        }
+        fits > 0.9 * all
     }
 
     /// Follow up to `count` partials. New ones take the lanes that are quietest in `ringing`.
@@ -1042,12 +1011,15 @@ impl Loris {
         self.ring = (1.0 - react / 0.002).clamp(0.0, 1.0);
     }
 
-    /// Whether the sound can move in one piece. Everything else takes oscillators.
+    /// Whether the sound can move in one piece, which keeps all of it. Everything else takes
+    /// oscillators.
     fn moves_whole(f: &Frame) -> bool {
         let is_recast =
             f.step(E, k::TIMBRE) == 1 || (0..f.lanes).any(|i| f.lane_knob(E, k::FORMANT, i) != 0.0);
         let needs = [k::MORPH, k::SMEAR, k::SHAPE];
-        is_recast && needs.iter().all(|k| f.knobs[*k][0] == 0.0)
+        // With EACH a cursor has one tone, and not a share of the sound.
+        let is_shared = f.step(E, k::PARTIALS) > 0;
+        (is_recast || is_shared) && needs.iter().all(|k| f.knobs[*k][0] == 0.0)
     }
 
     /// Move the newest frame of the main input as the cursors, STRETCH and KEEP ask.
@@ -1057,9 +1029,14 @@ impl Loris {
         let sounding = &heard.order[..heard.sounding.max(1)];
         let loudest = heard.now.amp.0.iter().copied().fold(FLOOR, f32::max);
         let is_shared = f.step(E, k::PARTIALS) > 0;
+        let in_step = wish.stretch == 0.0 && heard.is_one_pitch();
         let mut near = 0;
-        self.recast
-            .frame(heard.root / to_hz, f.step(E, k::TIMBRE) == 1, |place| {
+        self.recast.frame(
+            &heard.sines,
+            &heard.spectrum,
+            heard.root / to_hz,
+            f.step(E, k::TIMBRE) == 1,
+            |place| {
                 let hz = place * to_hz;
                 // It goes with the nearest partial.
                 let off = |i: usize| (heard.now.hz[sounding[i]] - hz).abs();
@@ -1085,12 +1062,13 @@ impl Loris {
                     rank.max(0.1).powf(wish.stretch)
                 };
                 Move {
-                    group: (wish.stretch == 0.0).then_some(cursor),
+                    group: in_step.then_some(cursor),
                     ratio: ((f.x[cursor] - 0.5) * 4.0).exp2() * stretch,
                     read: (f.lane_knob(E, k::FORMANT, cursor) / -12.0).exp2(),
                     gain: stereo_gains(lane, f.spread[cursor]).map(|side| side * gain),
                 }
-            });
+            },
+        );
     }
 
     /// Cross over between the oscillators and the sound in one piece, within a frame.
@@ -1444,6 +1422,13 @@ mod tests {
         frame(&s)
     }
 
+    /// The same, played by oscillators: a trace of SHAPE asks for them.
+    fn tones(cursors: usize, count: usize) -> Frame {
+        let mut f = shared(cursors, count);
+        f.knobs[k::SHAPE] = SimdLanes::splat(1e-6);
+        f
+    }
+
     fn rebuild(l: &mut Loris, f: &Frame, input: &[Stereo]) -> Vec<Stereo> {
         let cx = Context {
             spectral: true,
@@ -1476,7 +1461,7 @@ mod tests {
     #[test]
     fn many_partials_rebuild_what_sixteen_cannot() {
         let input = harmonics();
-        let play = |count| left(&rebuild(&mut Loris::new(SR), &shared(1, count), &input));
+        let play = |count| left(&rebuild(&mut Loris::new(SR), &tones(1, count), &input));
         let (some, all) = (play(32), play(64));
         for h in 1..=60 {
             let off = off_by(&all, h);
@@ -1505,7 +1490,7 @@ mod tests {
     #[test]
     fn noise_keeps_its_loudness() {
         let input = noise(96_000, 5);
-        let out = left(&rebuild(&mut Loris::new(SR), &shared(1, 128), &input));
+        let out = left(&rebuild(&mut Loris::new(SR), &tones(1, 128), &input));
         let mono: Vec<f32> = input.iter().map(|s| 0.5 * (s[0] + s[1])).collect();
         let off = 20.0 * (rms(&out[24_000..]) * 2.0_f32.sqrt() / rms(&mono)).log10();
         assert!(off.abs() < 4.0, "{off} dB");
@@ -1524,7 +1509,7 @@ mod tests {
     #[test]
     fn fewer_partials_leave_none_behind() {
         let input = harmonics();
-        let (many, few) = (shared(2, 128), shared(2, 32));
+        let (many, few) = (tones(2, 128), tones(2, 32));
         let cx = Context {
             spectral: true,
             ..context(SR)
@@ -1719,12 +1704,13 @@ mod tests {
     }
 
     #[test]
-    fn a_timbre_that_stays_costs_nothing_while_nothing_moves() {
+    fn what_does_not_move_comes_out_as_it_went_in() {
         // Noise is what oscillators cannot play.
         let input: Vec<Stereo> = noise(48_000, 8).iter().map(|s| [s[0]; 2]).collect();
         let out = with(&[(k::TIMBRE, 1.0)], &input);
         assert!(residue(&out, &input, 2 * SIZE) < -80.0);
-        assert!(residue(&with(&[], &input), &input, 2 * SIZE) > -10.0);
+        assert!(residue(&with(&[], &input), &input, 2 * SIZE) < -80.0);
+        assert!(residue(&with(&[(k::SHAPE, 1e-4)], &input), &input, 2 * SIZE) > -10.0);
     }
 
     #[test]
@@ -1734,9 +1720,7 @@ mod tests {
             spectral: true,
             ..context(SR)
         };
-        let off = shared(1, 64);
-        let mut on = off;
-        on.knobs[k::TIMBRE] = SimdLanes::splat(1.0);
+        let (off, on) = (tones(1, 64), shared(1, 64));
         let mut l = Loris::new(SR);
         l.reset();
         let out = left(&render_with(&mut l, &input, &input, |b| {
@@ -1770,6 +1754,25 @@ mod tests {
         let before = rms(&out[8000..14_000]);
         let after = rms(&out[40_000..]);
         assert!((0.1..0.98).contains(&(after / before)), "{before} {after}");
+    }
+
+    #[test]
+    fn a_chord_moves_in_tune() {
+        // A fifth up. The notes share no harmonics.
+        let notes = [196.0, 247.0, 311.0];
+        let chord = |hz: f64| -> f64 { notes.iter().map(|n| (n * hz).sin()).sum() };
+        let input: Vec<Stereo> = (0..72_000)
+            .map(|i| [chord(std::f64::consts::TAU * f64::from(i) / 48e3) as f32 * 0.1; 2])
+            .collect();
+        let mut f = shared(1, 64);
+        f.x.0.fill(0.5 + 7.0 / 48.0);
+        let out = left(&rebuild(&mut Loris::new(SR), &f, &input));
+        for note in notes {
+            let hz = note * 2.0_f64.powf(7.0 / 12.0);
+            // Over a second, 1 Hz off is silence.
+            let level = tone(&out[24_000..], hz, 48e3);
+            assert!((0.055..0.08).contains(&level), "{hz}: {level} for 0.07");
+        }
     }
 
     #[test]
@@ -1848,7 +1851,7 @@ mod tests {
             })
             .collect();
         // All sixteen cursors, with one partial each, and one cursor that has them all.
-        for f in [shared(16, N), shared(1, 64)] {
+        for f in [shared(16, N), tones(1, 64)] {
             let out = left(&rebuild(&mut Loris::new(SR), &f, &input));
             for h in 1..=12_u32 {
                 let hz = 70.0 * f64::from(h);
@@ -1873,7 +1876,7 @@ mod tests {
             spectral: true,
             ..context(SR)
         };
-        for f in [shared(16, N), shared(1, 64)] {
+        for f in [shared(16, N), tones(1, 64)] {
             let mut l = Loris::new(SR);
             let mut most = 0.0_f32;
             l.reset();
@@ -1892,7 +1895,7 @@ mod tests {
     #[test]
     fn a_wider_vector_unit_gives_the_same_sound() {
         let input = noise(24_000, 9);
-        let f = shared(3, 128);
+        let f = tones(3, 128);
         for spectral in [false, true] {
             let cx = Context {
                 spectral,
