@@ -19,6 +19,7 @@ mod sources;
 pub mod station;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use egui::{Align2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -67,6 +68,9 @@ pub const LIGHT: Skin =
     });
 /// The size everything is laid out for.
 pub const DESIGN: (u32, u32) = (1280, 960);
+
+/// The frames drawn by all windows so far, for the check in `examples/window.rs` that they never stop.
+pub static FRAMES: AtomicU32 = AtomicU32::new(0);
 
 const FRAME: Duration = Duration::from_millis(16);
 /// How much of the station the pages cover, of 255.
@@ -476,6 +480,7 @@ pub struct App {
     view: View,
     station: Station,
     gui: Option<GuiContext>,
+    repaint: RepaintNotifier,
     /// The first frame of a window asks for the size of the project.
     opening: bool,
 }
@@ -496,6 +501,7 @@ impl NiceEguiApp for App {
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut Frame) {
         let Some(gui) = &self.gui else { return };
+        FRAMES.fetch_add(1, Ordering::Relaxed);
         let shared = &self.view.params.shared;
         let logical = frame.baseview_window().size().logical;
         let size = (logical.width.round() as u32, logical.height.round() as u32);
@@ -505,7 +511,9 @@ impl NiceEguiApp for App {
         if std::mem::take(&mut self.opening) && size != wanted {
             window::request_size(ui.ctx(), wanted);
         }
-        ui.ctx().request_repaint_after(FRAME);
+        // Not through egui: on macOS a request made while a frame is drawn is lost when the frame ends,
+        // and egui makes no second one. This one waits for the window's timer.
+        self.repaint.request_repaint();
         let setup_zoom = zoom;
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -557,14 +565,16 @@ pub fn editor(params: Arc<ArrayParams>) -> Option<EguiEditor<App>> {
     // egui does its own gamma. Asking for an sRGB framebuffer changes nothing on screen, and the
     // window does not open where the driver has none.
     settings.graphics.gl_config.srgb = false;
+    let repaint = RepaintNotifier::new();
     create_egui_editor(
         EguiEditorState::from_size(PhysicalSize::new(w, h), 1.0),
-        RepaintNotifier::new(),
+        repaint.clone(),
         settings,
         App {
             view: View::new(params),
             station: Station::default(),
             gui: None,
+            repaint,
             opening: true,
         },
     )
