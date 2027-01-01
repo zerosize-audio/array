@@ -562,13 +562,12 @@ impl Analysis {
                 now.amp[p] = 0.0;
                 continue;
             }
-            // One that only rings on stays where it is.
-            let share = if now.amp[p] == 0.0 {
-                1.0
-            } else if to == 0.0 && fall < 1.0 {
-                0.0
+            // Pitch is not slowed: the first frame of an attack gets it wrong, and that would ring
+            // on out of tune. The more of a partial only rings, the more it stays where it is.
+            let share = if fall < 1.0 && now.amp[p] > to {
+                (to / now.amp[p]).powi(3) * (1.0 - self.main.stray[p])
             } else {
-                fall
+                1.0
             };
             for (now, next) in [
                 (&mut now.hz[p], next.hz[p]),
@@ -1341,6 +1340,30 @@ mod tests {
         let whole = rms(&with(&[], &input)[12_000..24_000]);
         assert!(late(0.0) < 1e-5);
         assert!(late(1.0) > 0.4 * whole, "{} {whole}", late(1.0));
+    }
+
+    #[test]
+    fn what_smear_holds_is_in_tune() {
+        // Three struck notes, of a chord. Each rings into the next.
+        let mut input = vec![[0.0; 2]; 96_000];
+        for (i, hz) in [523.3, 659.3, 784.0].into_iter().enumerate() {
+            for (j, x) in input[i * 24_000..].iter_mut().enumerate() {
+                let t = j as f64 / 48e3;
+                let v = (std::f64::consts::TAU * hz * t).sin() * (-4.0 * t).exp();
+                *x = x.map(|x| x + 0.2 * v as f32);
+            }
+        }
+        let out = with(&[(k::SMEAR, 2.0)], &input);
+        let at = |hz| tone(&out[60_000..], hz, 48e3);
+        let between = [
+            540.0, 560.0, 590.0, 620.0, 640.0, 680.0, 710.0, 740.0, 765.0,
+        ]
+        .map(at)
+        .into_iter()
+        .fold(0.0, f64::max);
+        for hz in [523.3, 659.3, 784.0] {
+            assert!(at(hz) > 8.0 * between, "{hz}: {} {between}", at(hz));
+        }
     }
 
     /// Cursor 1 of two freezes after half a second, and lets go `after` blocks later.
