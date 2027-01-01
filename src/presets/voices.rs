@@ -26,22 +26,23 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "CHORD MACHINE",
         "Sixteen tones of one chord, opened by your sound. M1: slower.",
-        (4.6, 6.1),
+        (5.7, 5.5),
         || {
-            let chord = each(16, |i| {
-                let steps = [0.0, 4.0, 7.0, 11.0];
-                [
-                    hz(41.0 + steps[i as usize % 4] + 12.0 * (i / 4.0).floor()),
-                    8.0,
-                    1.0,
-                ]
-            });
+            // Wide below and close above, over five octaves. More noise than this, in so many
+            // tones, is a cloud.
+            let chord = notes(
+                &[
+                    41.0, 48.0, 53.0, 57.0, 60.0, 64.0, 67.0, 69.0, 72.0, 76.0, 79.0, 81.0, 84.0,
+                    88.0, 91.0, 96.0,
+                ],
+                1.0,
+            );
             serial([
                 loris(chord)
-                    .set(loris::REACT, 15.0)
-                    .set(loris::SELECT, 50.0)
+                    .set(loris::REACT, 20.0)
+                    .set(loris::SELECT, 60.0)
                     .wide(90.0),
-                room(1.5, 2.5),
+                room(1.5, 2.5).mix(25.0),
                 none(),
             ])
             .m1(a(loris::REACT), 0.7)
