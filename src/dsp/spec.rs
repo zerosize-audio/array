@@ -7,7 +7,10 @@ use nice_plug::prelude::Enum;
 use serde::{Deserialize, Serialize};
 
 /// Assignable knobs per slot, besides Mix and Spread.
-pub const KNOBS: usize = 8;
+pub const KNOBS: usize = 11;
+/// Where the knobs after the eighth, which 0.1 did not have, stand in the projects it made. None
+/// of them does anything there.
+pub const LATER: [f32; KNOBS - 8] = [0.5, 0.0, 0.0];
 
 #[derive(Enum, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Engine {
@@ -321,6 +324,9 @@ pub mod knob {
         pub const SELECT: usize = 5;
         pub const MORPH: usize = 6;
         pub const PARTIALS: usize = 7;
+        pub const STRETCH: usize = 8;
+        pub const SMEAR: usize = 9;
+        pub const KEEP: usize = 10;
     }
     pub mod grain {
         pub const WINDOW: usize = 0;
@@ -388,7 +394,7 @@ static RESON: [Spec; 7] = [
     spec("EXCITER", Map::Steps(&["INPUT", "SIDE", "GATE"]), 0.0),
     spec("ROTATE", PERCENT, 0.0),
 ];
-static LORIS: [Spec; 8] = [
+static LORIS: [Spec; 11] = [
     spec("MODE", Map::Steps(&["GEN", "MORPH"]), 0.0),
     spec(
         "RATIO",
@@ -417,6 +423,21 @@ static LORIS: [Spec; 8] = [
         "PARTIALS",
         Map::Steps(&["EACH", "32", "64", "128"]),
         2.0 / 3.0,
+    ),
+    spec("STRETCH", BIPOLAR, LATER[0]),
+    spec(
+        "SMEAR",
+        Map::Pow {
+            max: 4.0,
+            exp: 3.0,
+            unit: "s",
+        },
+        LATER[1],
+    ),
+    spec(
+        "KEEP",
+        Map::Steps(&["ALL", "ODD", "EVEN", "LOUD", "QUIET"]),
+        LATER[2],
     ),
 ];
 static GRAIN: [Spec; 6] = [
@@ -645,6 +666,12 @@ impl Engine {
         matches!(self, Self::Chisel | Self::Reson | Self::Loris)
     }
 
+    /// Whether a cursor can be held, by its flag.
+    #[must_use]
+    pub fn freezes(self) -> bool {
+        matches!(self, Self::Loris | Self::Grain)
+    }
+
     /// Default knob positions, unused ones at 0.
     #[must_use]
     pub fn default_knobs(self) -> [f32; KNOBS] {
@@ -656,7 +683,10 @@ impl Engine {
     pub fn uses(self, k: usize, spectral: bool) -> bool {
         use knob::loris;
         match (self, k) {
-            (Self::Loris, loris::MORPH | loris::PARTIALS) => spectral,
+            (
+                Self::Loris,
+                loris::MORPH | loris::PARTIALS | loris::STRETCH | loris::SMEAR | loris::KEEP,
+            ) => spectral,
             (Self::Loris, loris::RATIO | loris::FOLLOW | loris::REACT | loris::SELECT) => !spectral,
             _ => true,
         }

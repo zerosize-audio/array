@@ -366,7 +366,7 @@ fn cursor(p: &egui::Painter, cx: &Cx, plane: Plane, s: usize, i: usize, on: bool
         let place = at + vec2(12.0, -12.0);
         zerosize_ui::paint_tracked(p, place, Align2::LEFT_CENTER, &text, style, color);
     }
-    if live.flag && cx.engine(s) == Engine::Grain {
+    if live.flag && cx.engine(s).freezes() {
         // Frozen: a box around the dot.
         let r = Rect::from_center_size(at, Vec2::splat(DOT * 2.0 + 10.0));
         let line = Stroke::new(1.0_f32, skin.accent);
@@ -527,7 +527,7 @@ fn click(ui: &Ui, cx: &Cx, st: &mut State, resp: &egui::Response, h: &Hits, over
         }
     }
     if resp.secondary_clicked()
-        && h.engine == Engine::Grain
+        && h.engine.freezes()
         && let Some(i) = hit
     {
         shared.edit(|p| p.banks[s].flag[i] ^= true);
@@ -681,7 +681,7 @@ fn values(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, tones:
         cx.skin.ink_3(),
     );
 
-    let has_flag = engine == Engine::Grain;
+    let has_flag = engine.freezes();
     let right = if has_flag {
         at.right() - Capsule::width_for(ui, "FREEZE") - GAP
     } else {
@@ -736,7 +736,7 @@ fn values(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, engine: Engine, tones:
     }
 }
 
-/// Whether the chosen heads of GRAIN are held.
+/// Whether the chosen cursors are held.
 fn freeze(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect, bits: u32, n: usize, lane: Option<u8>) {
     let s = st.slot;
     let flags = cx.patch.banks[s].flag;

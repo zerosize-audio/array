@@ -232,6 +232,10 @@ impl<K: Kind> Plugin for Array<K> {
         self.params.clone()
     }
 
+    fn filter_state(state: &mut PluginState) {
+        params::complete(&mut state.params);
+    }
+
     fn editor(&mut self, _executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
         ui::editor(self.params.clone())
     }

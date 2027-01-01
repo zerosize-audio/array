@@ -1141,7 +1141,7 @@ mod tests {
         let late = Program::parse("pk1").expect("valid");
         assert!(!r.patch.compute(agitate_knob(0), late));
         assert!(!r.wire(Origin::Amp, Dest::slot(3, Target::X), 0.5));
-        assert!(!r.wire(Origin::Amp, Dest::slot(0, Target::Knob(8)), 0.5));
+        assert!(!r.wire(Origin::Amp, Dest::slot(0, Target::Knob(KNOBS as u8)), 0.5));
         assert!(!r.wire(Origin::Amp, X0, f32::NAN));
     }
 

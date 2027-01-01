@@ -43,6 +43,12 @@ input.f0
 input.flux
 input.main
 input.side
+knob_10_1
+knob_10_2
+knob_10_3
+knob_11_1
+knob_11_2
+knob_11_3
 knob_1_1
 knob_1_2
 knob_1_3
@@ -67,6 +73,9 @@ knob_7_3
 knob_8_1
 knob_8_2
 knob_8_3
+knob_9_1
+knob_9_2
+knob_9_3
 listen
 loop_1
 loop_2

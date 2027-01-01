@@ -20,7 +20,7 @@ use crate::dsp::spec::{LatencyRegime, Source};
 use crate::dsp::{AudioPatch, CELLS};
 
 /// The format of patches and presets. A reader accepts anything up to its own.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Text the user typed into a value field, and the field.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -492,6 +492,16 @@ mod tests {
             back.scene.slots[1].bank.point(1),
             p.scene.slots[1].bank.point(1)
         );
+    }
+
+    #[test]
+    fn a_scene_with_eight_knobs_still_reads() {
+        let mut slot = crate::dsp::scene::SlotScene::new(Engine::Loris);
+        slot.knobs[7] = 0.0;
+        let mut file = serde_json::to_value(slot).expect("serialises");
+        file["knobs"].as_array_mut().expect("knobs").truncate(8);
+        let back: crate::dsp::scene::SlotScene = serde_json::from_value(file).expect("reads");
+        assert_eq!(back.knobs, slot.knobs);
     }
 
     #[test]

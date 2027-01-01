@@ -31,7 +31,7 @@ struct Case {
     knobs: &'static [(usize, f32)],
 }
 
-const CASES: [Case; 12] = [
+const CASES: [Case; 13] = [
     case("chisel", Engine::Chisel, false, &[]),
     case("chisel-linear", Engine::Chisel, true, &[]),
     case("reson", Engine::Reson, false, &[]),
@@ -53,6 +53,17 @@ const CASES: [Case; 12] = [
         Engine::Loris,
         true,
         &[(knob::loris::MORPH, 0.5), (knob::loris::PARTIALS, 1.0)],
+    ),
+    case(
+        "loris-tools",
+        Engine::Loris,
+        true,
+        &[
+            (knob::loris::PARTIALS, 0.67),
+            (knob::loris::STRETCH, 0.55),
+            (knob::loris::SMEAR, 0.6),
+            (knob::loris::KEEP, 0.25),
+        ],
     ),
     case("grain", Engine::Grain, false, &[]),
     case("tape", Engine::Tape, false, &[]),
@@ -223,7 +234,7 @@ fn main() {
         "\n{} presets: {mean:.2} on average, and the dearest",
         costs.len()
     );
-    for (cost, name) in &costs[..12] {
+    for (cost, name) in &costs[..CASES.len()] {
         println!("{name:16}{cost:9.2}");
     }
 }

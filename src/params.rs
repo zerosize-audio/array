@@ -1,13 +1,15 @@
 //! The host's parameters: a fixed tree, whatever the engines and the patch are.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use nice_plug::prelude::*;
+use serde::de::DeserializeOwned;
 
 use crate::dsp::expr_vm::AUTOS;
 use crate::dsp::mod_dag::{CONTROL, MODS, Performance, control};
 use crate::dsp::scene::{SLOTS, Scene, SlotScene};
-use crate::dsp::spec::{Engine, KNOBS, LatencyRegime, Map, Source, Spec, Topology};
+use crate::dsp::spec::{Engine, KNOBS, LATER, LatencyRegime, Map, Source, Spec, Topology};
 use crate::dsp::{Live, Rings};
 use crate::shared::{Package, Shared};
 use crate::state::{Capture, Patch, Preset};
@@ -193,6 +195,18 @@ pub struct ArrayParams {
     pub macros: [MacroParams; MODS],
     #[nested(array, group = "Auto")]
     pub autos: [AutoParam; AUTOS],
+}
+
+/// Give a project from before the ninth knob the ones it lacks, where they do nothing. The host
+/// would leave them as they are. `V` is the wrapper's type for a value, which it does not name.
+pub fn complete<V: DeserializeOwned>(params: &mut BTreeMap<String, V>) {
+    for s in 1..=SLOTS {
+        for (k, v) in (KNOBS - LATER.len() + 1..).zip(LATER) {
+            if let Ok(v) = serde_json::from_value(serde_json::json!({ "f32": v })) {
+                params.entry(format!("knob_{k}_{s}")).or_insert(v);
+            }
+        }
+    }
 }
 
 impl ArrayParams {

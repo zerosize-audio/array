@@ -74,6 +74,41 @@ fn state_survives_and_carries_over() {
 }
 
 #[test]
+fn a_project_with_eight_knobs_gets_the_others_where_they_rest() {
+    clap::alone();
+    let p = Instance::new(FX, 48_000.0);
+    // The length of the JSON comes first.
+    let saved = || -> serde_json::Value { serde_json::from_slice(&p.save()[8..]).expect("JSON") };
+    let load = |state: &serde_json::Value| {
+        let text = state.to_string();
+        let mut bytes = (text.len() as u64).to_le_bytes().to_vec();
+        bytes.extend(text.bytes());
+        p.load(&bytes);
+    };
+    let mut state = saved();
+    let late = ["knob_9_1", "knob_10_2", "knob_11_3"];
+    for id in late {
+        state["params"][id]["f32"] = 0.25.into();
+    }
+    load(&state);
+    assert_eq!(
+        late.map(|id| saved()["params"][id]["f32"].as_f64()),
+        [Some(0.25); 3]
+    );
+    let params = state["params"].as_object_mut().expect("parameters");
+    params.retain(|id, _| {
+        !["knob_9_", "knob_10_", "knob_11_"]
+            .iter()
+            .any(|k| id.starts_with(k))
+    });
+    load(&state);
+    assert_eq!(
+        late.map(|id| saved()["params"][id]["f32"].as_f64()),
+        [Some(0.5), Some(0.0), Some(0.0)]
+    );
+}
+
+#[test]
 fn the_parameters_are_fixed() {
     clap::alone();
     let p = Instance::new(FX, 48_000.0);
@@ -81,9 +116,9 @@ fn the_parameters_are_fixed() {
     // SAFETY: the extension belongs to the living plugin.
     let count = || unsafe { params.count.expect("count")(p.0) };
     let before = count();
-    // The global nine, three slots of thirteen, four macros of four and the lanes; the wrapper
+    // The global nine, three slots of sixteen, four macros of four and the lanes; the wrapper
     // adds Bypass where a plugin has none.
-    assert!((128..=129).contains(&before), "{before}");
+    assert!((137..=138).contains(&before), "{before}");
     play(&p, 5, None);
     assert_eq!(count(), before);
 }

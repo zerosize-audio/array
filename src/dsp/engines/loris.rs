@@ -4,7 +4,8 @@
 //! into a band of noise around its pitch. GEN tunes sixteen of them with the cursors and lets
 //! the input drive their levels, without latency. MORPH takes pitch, level and noise of up to
 //! [`MAX_PARTIALS`] partials from the input and the side input, and moves between the two. Its
-//! cursors share the partials, which are dealt out to them in turn.
+//! cursors share the partials, which are dealt out to them in turn. Between the two halves the
+//! partials can be held, smeared over time, thinned out and stretched apart.
 //!
 //! The oscillators run in banks of sixteen. Where the processor has AVX2, the same code runs in
 //! a second build that computes eight of them at once, with the same result to the last bit.
@@ -39,6 +40,11 @@ const FLOOR: f32 = 1e-4;
 const SILENCE: f32 = 1e-7;
 /// How far a partial may move between two frames and still be the same one: 1.5 semitones.
 const SAME_PARTIAL: f32 = 1.090_508;
+
+/// KEEP's LOUD and QUIET part at 20 dB below the loudest partial. A partial between these two
+/// belongs to both in part, so that none flickers.
+const QUIET: f32 = 0.07;
+const LOUD: f32 = 0.14;
 
 /// Partials of one frame, one per lane.
 #[derive(Clone, Copy, Debug)]
@@ -79,6 +85,8 @@ struct Tracker {
     /// The lanes that sound, from the lowest to the highest partial, then the silent ones.
     order: [usize; MAX_PARTIALS],
     sounding: usize,
+    /// The pitch whose multiples the partials are, as far as they have one.
+    root: f32,
 }
 
 impl Tracker {
@@ -91,6 +99,7 @@ impl Tracker {
             now: Partials::default(),
             order: std::array::from_fn(|i| i),
             sounding: 0,
+            root: 100.0,
         }
     }
 
@@ -186,7 +195,60 @@ impl Tracker {
         (shape, rest.clamp(0.0, 1.0))
     }
 
-    /// Follow up to `count` partials.
+    /// Find the pitch that explains the partials best: most of them are multiples of it, and it
+    /// has few multiples that are missing.
+    fn find_root(&mut self) {
+        const MULTIPLES: f32 = 20.0;
+        let sounding = &self.order[..self.sounding];
+        let mut loudest = [(0.0_f32, 0.0_f32); 6];
+        for &i in sounding {
+            if self.now.amp[i] > loudest[5].0 {
+                loudest[5] = (self.now.amp[i], self.now.hz[i]);
+                loudest.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+            }
+        }
+        let mut best = (0.0, self.root);
+        for (_, hz) in loudest.into_iter().take_while(|l| l.0 > 0.0) {
+            for part in 1..=8_u8 {
+                let root = hz / f32::from(part);
+                if root < 30.0 {
+                    break;
+                }
+                let (mut fits, mut all, mut met) = (0.0, 0.0, 0_u32);
+                // For the mean of what each partial makes of the pitch.
+                let (mut sum, mut weight) = (0.0, 0.0);
+                for &i in sounding {
+                    let w = self.now.amp[i].sqrt();
+                    all += w;
+                    let ratio = self.now.hz[i] / root;
+                    let n = floor(ratio + 0.5);
+                    let fit = w * (1.0 - 8.0 * (ratio - n).abs());
+                    if fit > 0.0 && (1.0..=MULTIPLES).contains(&n) {
+                        fits += fit;
+                        met |= 1 << n as u32;
+                        (sum, weight) = (sum + fit * self.now.hz[i] / n, weight + fit);
+                    }
+                }
+                let Some(highest) = met.checked_ilog2() else {
+                    continue;
+                };
+                let filled = met.count_ones() as f32 / highest as f32;
+                // The last one wins when in doubt.
+                let stays = if (root / self.root - 1.0).abs() < 0.03 {
+                    1.1
+                } else {
+                    1.0
+                };
+                let score = fits / all * filled.sqrt() * stays;
+                if score > best.0 {
+                    best = (score, sum / weight);
+                }
+            }
+        }
+        self.root = best.1;
+    }
+
+    /// Follow up to `count` partials. New ones take the lanes that are quietest in `ringing`.
     fn analyse(
         &mut self,
         fft: &mut Fft,
@@ -194,6 +256,7 @@ impl Tracker {
         derivative: &[f32],
         sr: f32,
         count: usize,
+        ringing: &Lanes<MAX_PARTIALS>,
     ) {
         fft.forward(self.history.iter(), window, &mut self.spectrum);
         fft.forward(self.history.iter(), derivative, &mut self.derived);
@@ -235,12 +298,45 @@ impl Tracker {
             }
         }
         // New partials take lanes that are silent; a lane still fading out waits a frame.
-        let silent = (0..count).filter(|&i| !taken[i] && self.now.amp[i] == 0.0);
-        for (partial, lane) in fresh[..unmatched].iter().zip(silent) {
-            next.put(lane, *partial);
+        let mut silent = [0; MAX_PARTIALS];
+        let mut free = 0;
+        for lane in (0..count).filter(|&i| !taken[i] && self.now.amp[i] == 0.0) {
+            silent[free] = lane;
+            free += 1;
+        }
+        silent[..free].sort_unstable_by(|a, b| ringing[*a].total_cmp(&ringing[*b]).then(a.cmp(b)));
+        for (partial, lane) in fresh[..unmatched].iter().zip(&silent[..free]) {
+            next.put(*lane, *partial);
         }
         self.now = next;
         self.sort();
+        self.find_root();
+    }
+}
+
+/// What the knobs and cursors ask of a frame's partials.
+struct Wish {
+    count: usize,
+    morph: f32,
+    stretch: f32,
+    /// The time constant of SMEAR, in seconds.
+    smear: f32,
+    keep: usize,
+    /// The lanes whose cursors are frozen.
+    held: [bool; MAX_PARTIALS],
+}
+
+/// How much of a partial KEEP leaves: one that is the `rank`th multiple of the root, and `level`
+/// times as loud as the loudest.
+fn kept(keep: usize, rank: f32, level: f32) -> f32 {
+    let is_odd = floor(rank + 0.5) % 2.0 == 1.0;
+    let loud = ((level - QUIET) / (LOUD - QUIET)).clamp(0.0, 1.0);
+    match keep {
+        1 => f32::from(is_odd),
+        2 => f32::from(!is_odd),
+        3 => loud,
+        4 => 1.0 - loud,
+        _ => 1.0,
     }
 }
 
@@ -252,6 +348,11 @@ struct Analysis {
     main: Tracker,
     side: Tracker,
     fill: usize,
+    /// The partials of both as SMEAR and FREEZE leave them.
+    found: Partials,
+    /// Which multiple of the root each of them is.
+    rank: Lanes<MAX_PARTIALS>,
+    was_held: [bool; MAX_PARTIALS],
     /// Results wait one hop here, so that with the frame's own delay and the glide to them the
     /// output is late by exactly the reported latency.
     waiting: Partials,
@@ -270,6 +371,9 @@ impl Analysis {
             main: Tracker::new(),
             side: Tracker::new(),
             fill: 0,
+            found: Partials::default(),
+            rank: Lanes::splat(1.0),
+            was_held: [false; MAX_PARTIALS],
             waiting: Partials::default(),
             heading: Partials::default(),
             leaving: Partials::default(),
@@ -281,29 +385,121 @@ impl Analysis {
         self.side.reset();
         self.fill = 0;
         (self.waiting, self.heading, self.leaving) = Default::default();
+        self.found = Partials::default();
+        self.was_held.fill(false);
     }
 
     /// A frame is complete: find its partials, and head for those of the frame before.
-    fn hop(&mut self, morph: f32, sr: f32, count: usize) {
-        for tracker in [&mut self.main, &mut self.side] {
-            tracker.analyse(&mut self.fft, &self.window, &self.derivative, sr, count);
+    fn hop(&mut self, wish: &Wish, sr: f32) {
+        let before = self.main.now.amp;
+        for (tracker, ringing) in [
+            (&mut self.main, &self.found.amp),
+            (&mut self.side, &Lanes::ZERO),
+        ] {
+            tracker.analyse(
+                &mut self.fft,
+                &self.window,
+                &self.derivative,
+                sr,
+                wish.count,
+                ringing,
+            );
         }
         self.leaving = self.heading;
         self.heading = self.waiting;
         // Partials pair up in order of pitch: the lowest of one turns into the lowest of the
         // other. One without a partner fades where it is.
         let (mine, other) = (&self.main, &self.side);
+        let mut next = Partials::default();
+        let mut rank = Lanes::ZERO;
         for (&m, &s) in mine.order.iter().zip(&other.order) {
             let (am, asd) = (mine.now.amp[m], other.now.amp[s]);
             let (hm, hs) = (mine.now.hz[m], other.now.hz[s]);
-            let hz = match (am > 0.0, asd > 0.0) {
-                (true, true) => hm * (hs / hm).powf(morph),
-                (false, true) => hs,
-                _ => hm,
+            let between = |a: f32, b: f32| match (am > 0.0, asd > 0.0) {
+                (true, true) => a * (b / a).powf(wish.morph),
+                (false, true) => b,
+                _ => a,
             };
-            let mix = |a: f32, b: f32| a + (b - a) * morph;
+            let mix = |a: f32, b: f32| a + (b - a) * wish.morph;
             let noise = mix(mine.now.noise[m], other.now.noise[s]);
-            self.waiting.put(m, [hz, mix(am, asd), noise]);
+            next.put(m, [between(hm, hs), mix(am, asd), noise]);
+            rank[m] = between(hm / mine.root, hs / other.root);
+        }
+        self.settle(&next, &rank, &before, wish, HOP as f32 / sr);
+        self.shape(wish);
+    }
+
+    /// Bring `found` closer to `next`, except for what is held.
+    fn settle(
+        &mut self,
+        next: &Partials,
+        rank: &Lanes<MAX_PARTIALS>,
+        before: &Lanes<MAX_PARTIALS>,
+        wish: &Wish,
+        frame: f32,
+    ) {
+        let fall = one_pole(wish.smear, 1.0 / frame);
+        // A sound has to arrive before it can ring: it comes in faster than it goes.
+        let rise = one_pole(wish.smear * 0.25, 1.0 / frame);
+        let now = &mut self.found;
+        for p in 0..MAX_PARTIALS {
+            if wish.held[p] {
+                self.was_held[p] = true;
+                continue;
+            }
+            let was_held = std::mem::take(&mut self.was_held[p]);
+            let to = next.amp[p];
+            let is_new = self.main.now.amp[p] > 0.0 && before[p] == 0.0;
+            if now.amp[p] > 0.0 && (was_held || (is_new && fall < 1.0)) {
+                // Another partial takes this lane: the old one leaves first, instead of sweeping
+                // to the pitch of the new one.
+                now.amp[p] = 0.0;
+                continue;
+            }
+            // One that only rings on stays where it is.
+            let share = if now.amp[p] == 0.0 {
+                1.0
+            } else if to == 0.0 && fall < 1.0 {
+                0.0
+            } else {
+                fall
+            };
+            for (now, next) in [
+                (&mut now.hz[p], next.hz[p]),
+                (&mut now.noise[p], next.noise[p]),
+                (&mut self.rank[p], rank[p]),
+            ] {
+                *now = if share == 1.0 {
+                    next
+                } else {
+                    *now + (next - *now) * share
+                };
+            }
+            let share = if to > now.amp[p] { rise } else { fall };
+            now.amp[p] = if share == 1.0 {
+                to
+            } else {
+                now.amp[p] + (to - now.amp[p]) * share
+            };
+            if to == 0.0 && now.amp[p] < FLOOR * 0.1 {
+                now.amp[p] = 0.0;
+            }
+        }
+    }
+
+    /// STRETCH and KEEP, on the way out.
+    fn shape(&mut self, wish: &Wish) {
+        self.waiting = self.found;
+        if wish.stretch != 0.0 {
+            for (hz, rank) in self.waiting.hz.0.iter_mut().zip(&self.rank.0) {
+                *hz *= rank.powf(wish.stretch);
+            }
+        }
+        if wish.keep > 0 {
+            let loudest = self.found.amp.0.iter().copied().fold(FLOOR, f32::max);
+            for (amp, rank) in self.waiting.amp.0.iter_mut().zip(&self.rank.0) {
+                *amp *= kept(wish.keep, *rank, *amp / loudest);
+            }
         }
     }
 }
@@ -474,6 +670,8 @@ pub struct Loris {
     select: Glide,
     env: SimdLanes,
     follow: SimdLanes,
+    /// 0 for a cursor of GEN that is frozen and keeps its level, otherwise 1.
+    hears: SimdLanes,
     react: f32,
     ring: f32,
     last_x: SimdLanes,
@@ -499,6 +697,7 @@ impl Loris {
             select: Glide::default(),
             env: Lanes::ZERO,
             follow: Lanes::ZERO,
+            hears: Lanes::splat(1.0),
             react: 1.0,
             ring: 0.0,
             last_x: Lanes::ZERO,
@@ -531,6 +730,7 @@ impl Loris {
             noise[i] = f.y[i];
             g[i] = svf_g(pitch, self.sr);
             q[i] = 1.0 / (0.5 * 80.0_f32.powf(select));
+            self.hears[i] = if f.flag[i] { 0.0 } else { 1.0 };
             self.follow[i] = f.lane_knob(E, k::FOLLOW, i) * 0.01;
             // Without a frequency, moving a cursor still turns its phase: agitated cursors then
             // click once per turn, which is what plucks a comb bank.
@@ -619,9 +819,10 @@ impl Loris {
                 .tick(&input, &self.filter_g.now, &self.filter_k.now);
             for i in 0..N {
                 let v = mono + (band[i] * self.filter_k.now[i] - mono) * select;
-                self.env[i] += (v.abs() - self.env[i]) * self.react;
+                self.env[i] += (v.abs() - self.env[i]) * self.react * self.hears[i];
                 // With no time to react the input multiplies the carrier: ring modulation.
-                let e = (self.env[i] + (v - self.env[i]) * self.ring) * FOLLOW_MAKEUP;
+                let e =
+                    (self.env[i] + (v - self.env[i]) * self.ring * self.hears[i]) * FOLLOW_MAKEUP;
                 let a = self.follow[i];
                 level[i] = if a >= 0.0 {
                     1.0 - a + a * e
@@ -687,8 +888,19 @@ impl Process for Loris {
         if self.morphing {
             if self.analysis.fill >= HOP {
                 self.analysis.fill -= HOP;
-                let count = COUNTS[f.step(E, k::PARTIALS)];
-                self.analysis.hop(f.knobs[k::MORPH][0], self.sr, count);
+                let step = f.step(E, k::PARTIALS);
+                let wish = Wish {
+                    count: COUNTS[step],
+                    morph: f.knobs[k::MORPH][0],
+                    stretch: f.knob(E, k::STRETCH) * 0.01,
+                    smear: f.knob(E, k::SMEAR),
+                    keep: f.step(E, k::KEEP),
+                    held: std::array::from_fn(|p| {
+                        let cursor = if step > 0 { p % f.lanes } else { p };
+                        cursor < f.lanes && f.flag[cursor]
+                    }),
+                };
+                self.analysis.hop(&wish, self.sr);
             }
             self.control_morph(f);
         } else {
@@ -936,6 +1148,145 @@ mod tests {
         });
         let sounding = l.banks.iter().filter(|b| b.sounds()).count();
         assert_eq!(sounding, 2);
+    }
+
+    /// What one cursor makes of `input` with these knobs.
+    fn with(knobs: &[(usize, f32)], input: &[Stereo]) -> Vec<f32> {
+        let mut f = shared(1, 64);
+        for (k, v) in knobs {
+            f.knobs[*k] = SimdLanes::splat(E.knobs()[*k].map.norm(*v));
+        }
+        left(&rebuild(&mut Loris::new(SR), &f, input))
+    }
+
+    /// These harmonics of `hz`, equally loud.
+    fn comb(hz: f64, harmonics: &[u32]) -> Vec<Stereo> {
+        (0..48_000)
+            .map(|i| {
+                let turns = f64::from(i) * hz / 48e3;
+                let v: f64 = harmonics
+                    .iter()
+                    .map(|h| (std::f64::consts::TAU * turns * f64::from(*h)).sin())
+                    .sum();
+                [v as f32 * 0.05; 2]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_root_is_the_pitch_the_partials_share() {
+        let root = |input: &[Stereo]| {
+            let mut l = Loris::new(SR);
+            rebuild(&mut l, &shared(1, 64), input);
+            l.analysis.main.root
+        };
+        for (input, hz) in [
+            (harmonics(), 110.0),
+            (comb(220.0, &[1]), 220.0),
+            (comb(150.0, &[2, 3, 4, 5, 6, 7, 8, 9]), 150.0),
+            (comb(130.0, &[1, 3, 5, 7, 9, 11, 13, 15]), 130.0),
+            (comb(100.0, &[2, 3]), 100.0),
+        ] {
+            let found = root(&input);
+            assert!((found / hz - 1.0).abs() < 0.005, "{found} for {hz}");
+        }
+    }
+
+    #[test]
+    fn keep_parts_odd_from_even_and_loud_from_quiet() {
+        let input = comb(200.0, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let level = |out: &[f32], h: u32| tone(&out[24_000..], 200.0 * f64::from(h), 48e3);
+        let whole = with(&[], &input);
+        for (keep, rest) in [(1.0, 1), (2.0, 0)] {
+            let out = with(&[(k::KEEP, keep)], &input);
+            for h in 1..=8 {
+                let share = level(&out, h) / level(&whole, h);
+                let want = f64::from(h % 2 == rest);
+                assert!((share - want).abs() < 0.02, "KEEP {keep}, {h}: {share}");
+            }
+        }
+        // Each harmonic is weaker than the one below: the tenth is 20 dB down.
+        let input = harmonics();
+        let (loud, quiet) = (
+            with(&[(k::KEEP, 3.0)], &input),
+            with(&[(k::KEEP, 4.0)], &input),
+        );
+        assert!(off_by(&loud, 1).abs() < 1.0 && off_by(&loud, 20) < -30.0);
+        assert!(off_by(&quiet, 20).abs() < 1.0 && off_by(&quiet, 1) < -50.0);
+    }
+
+    #[test]
+    fn stretch_moves_all_but_the_root() {
+        let input = comb(200.0, &[1, 2, 3, 4]);
+        let out = with(&[(k::STRETCH, 10.0)], &input);
+        for h in 1..=4_u32 {
+            let hz = 200.0 * f64::from(h).powf(1.1);
+            assert!(tone(&out[24_000..], hz, 48e3) > 0.02, "{h} at {hz} Hz");
+        }
+        assert!(tone(&out[24_000..], 800.0, 48e3) < 0.002);
+        // All the way down they meet.
+        let out = with(&[(k::STRETCH, -100.0)], &input);
+        assert!(tone(&out[24_000..], 400.0, 48e3) < 0.002);
+    }
+
+    #[test]
+    fn smear_rings_on() {
+        let mut input = comb(200.0, &[1, 2, 3, 4]);
+        input[24_000..].fill([0.0; 2]);
+        let late = |smear| rms(&with(&[(k::SMEAR, smear)], &input)[36_000..]);
+        let whole = rms(&with(&[], &input)[12_000..24_000]);
+        assert!(late(0.0) < 1e-5);
+        assert!(late(1.0) > 0.4 * whole, "{} {whole}", late(1.0));
+    }
+
+    /// Cursor 1 of two freezes after half a second, and lets go `after` blocks later.
+    fn freeze(f: &Frame, spectral: bool, input: &[Stereo], after: usize) -> Vec<f32> {
+        let cx = Context {
+            spectral,
+            ..context(SR)
+        };
+        let mut l = Loris::new(SR);
+        l.reset();
+        left(&render_with(&mut l, input, input, |b| {
+            let mut f = *f;
+            f.flag[0] = (750..750 + after).contains(&b);
+            (f, cx)
+        }))
+    }
+
+    #[test]
+    fn a_frozen_cursor_keeps_its_partials() {
+        let mut input = comb(200.0, &[1, 2, 3, 4]);
+        input.resize(96_000, [0.0; 2]);
+        input[30_000..].fill([0.0; 2]);
+        let f = shared(2, 64);
+        let whole = rms(&freeze(&f, true, &input, 0)[12_000..24_000]);
+        // Two of four equal partials stay, for as long as they are held.
+        let held = freeze(&f, true, &input, 3000);
+        let share = rms(&held[72_000..]) / whole;
+        assert!((0.6..0.8).contains(&share), "{share}");
+        let freed = freeze(&f, true, &input, 750);
+        assert!(rms(&freed[72_000..]) < 1e-5);
+        let jump = freed
+            .array_windows::<2>()
+            .map(|[a, b]| (b - a).abs())
+            .fold(0.0, f32::max);
+        assert!(jump < 0.05, "a click of {jump}");
+    }
+
+    #[test]
+    fn a_frozen_cursor_of_gen_keeps_its_level() {
+        let mut s = voice(200.0);
+        s.knobs[k::FOLLOW] = 1.0;
+        let mut input = comb(200.0, &[1]);
+        input[30_000..].fill([0.0; 2]);
+        let (free, held) = (
+            freeze(&frame(&s), false, &input, 0),
+            freeze(&frame(&s), false, &input, 3000),
+        );
+        let whole = rms(&free[12_000..24_000]);
+        assert!(rms(&free[42_000..]) < 1e-3 * whole);
+        assert!((rms(&held[42_000..]) / whole - 1.0).abs() < 0.1);
     }
 
     #[test]

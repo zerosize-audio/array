@@ -773,7 +773,7 @@ pub fn frame_if_hot(ui: &Ui, cx: &Cx, st: &State, r: Rect, to: Dest) {
 }
 
 /// As many choices stand side by side; of more a slider picks one.
-const CHOICES: usize = 4;
+const CHOICES: usize = 5;
 /// Width of the value right of a slider.
 pub const VALUE_W: f32 = 76.0;
 
@@ -966,7 +966,9 @@ fn lock_bit(to: Dest) -> Option<(usize, u16)> {
         return None;
     };
     let bit = match target {
-        Target::Knob(k) => k,
+        Target::Knob(k) if k < 8 => k,
+        // Projects from before the ninth knob have the next two bits.
+        Target::Knob(k) => k + 2,
         Target::Mix => 8,
         Target::Spread => 9,
         _ => return None,

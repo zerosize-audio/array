@@ -9,7 +9,7 @@ const PAGE: &str = include_str!("../docs/index.html");
 /// The line of the page's table for `spec`.
 fn line(spec: &Spec) -> String {
     let range = match spec.map {
-        Map::Steps(names) if names.len() > 4 => {
+        Map::Steps(names) if names.len() > 5 => {
             format!("{} to {}", names[0], names[names.len() - 1])
         }
         Map::Steps(names) => names.join(", "),

@@ -1,9 +1,9 @@
 //! A scene: everything a GRID cell stores and morphs, as plain copyable data.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 
 use super::cursor::{MAX_TAPS, SlotBank, TapLanes};
-use super::spec::{Engine, KNOBS, LatencyRegime, Source, Topology};
+use super::spec::{Engine, KNOBS, LATER, LatencyRegime, Source, Topology};
 
 pub const SLOTS: usize = 3;
 /// The latency of every spectral stage, and the plugin's in the SPECTRAL regime.
@@ -17,10 +17,23 @@ pub struct SlotScene {
     pub source: Source,
     /// Y and Z trade places on the pad.
     pub swap: bool,
+    #[serde(deserialize_with = "knobs")]
     pub knobs: [f32; KNOBS],
     pub mix: f32,
     pub spread: f32,
     pub bank: SlotBank,
+}
+
+/// Scenes from before there were as many knobs hold fewer.
+fn knobs<'de, D: Deserializer<'de>>(d: D) -> Result<[f32; KNOBS], D::Error> {
+    let stored = Vec::<f32>::deserialize(d)?;
+    if stored.len() > KNOBS {
+        return Err(D::Error::invalid_length(stored.len(), &"at most 11 knobs"));
+    }
+    let mut knobs = [0.0; KNOBS];
+    knobs[KNOBS - LATER.len()..].copy_from_slice(&LATER);
+    knobs[..stored.len()].copy_from_slice(&stored);
+    Ok(knobs)
 }
 
 impl Default for SlotScene {
