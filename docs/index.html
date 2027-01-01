@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Array user guide</title>
+<meta name="description" content="How Array works: its six engines, every control, modulation, scenes and shortcuts.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%230e111a'/%3E%3Ccircle cx='4' cy='11' r='2' fill='%23e9ecf5'/%3E%3Ccircle cx='8' cy='8' r='2' fill='%236b8aff'/%3E%3Ccircle cx='12' cy='5' r='2' fill='%23e9ecf5'/%3E%3C/svg%3E">
+<link rel="preload" href="help/Geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="help/help.css">
+<script>try { if (localStorage.getItem("look") === "light") document.documentElement.classList.add("light"); } catch {}</script>
+<script src="help/help.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <a class="own" href="#top">array <span>user guide</span></a>
+  <div class="look" role="group" aria-label="Colours"><button data-look="dark">dark</button><button data-look="light">light</button></div>
+  <a href="https://github.com/zerosize-audio/array/releases/latest">download</a>
+</header>
+
+<div class="first" id="top">
+  <h1>array</h1>
+  <div class="say">
+    <p>An audio effect you play with dots on a plane. Every dot is a voice of its own: a string, a filter, a grain, a tape head, a partial, a place in a room.</p>
+    <p>CLAP and VST3 for macOS, Windows and Linux. Audio Unit for macOS. Free and open source.</p>
+  </div>
+</div>
+
+<div class="book">
+<nav class="index" aria-label="Contents">
+  <a href="#start"><i>1</i>start</a>
+  <a href="#front"><i>2</i>the front</a>
+  <a href="#path"><i>3</i>path</a>
+  <a href="#plane"><i>4</i>plane</a>
+  <a href="#engines"><i>5</i>engines</a>
+  <a class="sub" href="#chisel">chisel</a>
+  <a class="sub" href="#reson">reson</a>
+  <a class="sub" href="#loris">loris</a>
+  <a class="sub" href="#grain">grain</a>
+  <a class="sub" href="#tape">tape</a>
+  <a class="sub" href="#space-fold">space/fold</a>
+  <a href="#modulation"><i>6</i>modulation</a>
+  <a class="sub" href="#macro">macro</a>
+  <a class="sub" href="#agitate">agitate</a>
+  <a class="sub" href="#peak">peak</a>
+  <a class="sub" href="#formulas">formulas</a>
+  <a href="#grid"><i>7</i>grid</a>
+  <a href="#xmod"><i>8</i>xmod</a>
+  <a href="#setup"><i>9</i>setup</a>
+  <a href="#shortcuts"><i>10</i>shortcuts</a>
+  <a href="#help"><i>11</i>if it is silent</a>
+</nav>
+
+<main>
+<section id="start">
+  <h2><i>1</i>start</h2>
+  <ol class="steps">
+    <li>Put Array on a track that has sound on it, and play.</li>
+    <li>Click the name at the top and choose a preset. Point at a name to read what it does.</li>
+    <li>Turn <b>MACRO 1</b>, bottom left. Nearly every preset gives it a job.</li>
+    <li>Drag the dots on the plane. Click to add one, double-click to remove one.</li>
+    <li>Drag the ring of a source, such as <b>AGITATE 1</b>, onto a slider. Now it moves by itself.</li>
+  </ol>
+  <h3>Install</h3>
+  <p>Take the file for your system from the <a href="https://github.com/zerosize-audio/array/releases/latest">latest release</a>. You need only the format your DAW uses.</p>
+  <table class="keys">
+    <tr><th>macOS 11+</th><td><code>~/Library/Audio/Plug-Ins</code>, in <code>CLAP</code>, <code>VST3</code> or <code>Components</code></td></tr>
+    <tr><th>Windows 10+</th><td><code>C:\Program Files\Common Files</code>, in <code>CLAP</code> or <code>VST3</code></td></tr>
+    <tr><th>Linux</th><td><code>~/.clap</code> or <code>~/.vst3</code></td></tr>
+  </table>
+  <p>Your DAW lists two plugins. <b>Array</b> is the effect, with a sidechain. <b>Array MIDI</b> is the same for DAWs that only send notes to plugins that ask for them.</p>
+</section>
+
+<section id="front">
+  <h2><i>2</i>the front</h2>
+  <p class="lead">The sound is all on one page, in the order you hear it: path, plane, controls, and along the bottom whatever moves them.</p>
+  <svg class="front" viewBox="0 0 1280 960" role="group" aria-label="Drawing of the SOUND page, with numbers that lead to the list below">
+    <rect class="d" x="1" y="1" width="1278" height="958" rx="8"/>
+    <path class="d" d="M0 60H1280M0 880H1280"/>
+    <path class="d" d="M168 24l-6 6 6 6M326 24l6 6-6 6M347 27h12l-6 7z"/>
+    <path class="d" d="M204 30H292"/>
+    <g class="s"><rect x="405" y="18" width="33" height="24" rx="3"/><rect x="445" y="18" width="33" height="24" rx="3"/><rect x="485" y="18" width="33" height="24" rx="3"/><rect x="525" y="18" width="33" height="24" rx="3"/></g>
+    <path class="d" d="M422 51H542M696 30H762M914 30H980"/><circle class="dot" cx="748" cy="30" r="6"/><circle class="dot" cx="970" cy="30" r="6"/>
+    <rect class="d" x="1076" y="13" width="76" height="34" rx="3"/><rect class="d" x="1164" y="13" width="76" height="34" rx="3"/>
+    <path class="d" d="M60 103H92M252 103H284M444 103H476M636 103H652"/>
+    <rect class="s on" x="92" y="89" width="160" height="28" rx="4"/><rect class="s" x="284" y="89" width="160" height="28" rx="4"/><rect class="s" x="476" y="89" width="160" height="28" rx="4"/>
+    <circle class="dot" cx="108" cy="103" r="4"/><circle class="dot" cx="300" cy="103" r="4"/><circle class="dot" cx="492" cy="103" r="4"/>
+    <path class="d" d="M826 97l-6 6 6 6M893 97l6 6-6 6M908 100h12l-6 7zM838 103H882"/>
+    <rect class="s" x="24" y="144" width="712" height="536" rx="6"/><rect class="s" x="744" y="144" width="512" height="536" rx="6"/>
+    <path class="d" d="M126 168l-6 6 6 6M184 168l6 6-6 6M200 171h12l-6 7z"/><rect class="d" x="620" y="160" width="100" height="28" rx="3"/>
+    <rect class="d" x="40" y="200" width="680" height="412" rx="4"/>
+    <path class="d" style="opacity:.45" d="M132 200V612M192 200V612M251 200V612M330 200V612M390 200V612M449 200V612M528 200V612M587 200V612M647 200V612M40 254H720M40 312H720M40 364H720M40 421H720M40 474H720M40 531H720"/>
+    <g style="fill:var(--accent);opacity:.25"><circle cx="250" cy="420" r="34"/><circle cx="330" cy="380" r="40"/><circle cx="420" cy="350" r="30"/><circle cx="500" cy="300" r="44"/></g>
+    <circle class="dot" cx="250" cy="420" r="8"/><circle class="dot" cx="330" cy="380" r="8"/><circle class="dot" cx="420" cy="350" r="8"/><circle class="dot" cx="500" cy="300" r="8"/>
+    <path class="d" d="M131 655H312M335 655H516M539 655H720"/><circle class="dot" cx="258" cy="655" r="6"/><circle class="dot" cx="455" cy="655" r="6"/><circle class="dot" cx="684" cy="655" r="6"/>
+    <path class="d" d="M790 168l-6 6 6 6M870 168l6 6-6 6M883 171h12l-6 7zM800 174H858"/><rect class="d" x="1028" y="160" width="212" height="28" rx="3"/><path class="d" d="M1171 174H1228"/><circle class="dot" cx="1200" cy="174" r="6"/>
+    <path class="d" d="M760 216H806M880 216H1040M760 244H800M880 244H1158M760 272H816M880 272H1158M760 312H796M880 312H1158M760 340H796M880 340H1158M760 368H800M880 368H1158M760 396H830M880 396H1158M760 424H812M880 424H1158M760 452H796M880 452H990M760 480H824M880 480H1016M760 508H1240"/>
+    <g class="dot"><circle class="dot" cx="1152" cy="244" r="6"/><circle class="dot" cx="1130" cy="272" r="6"/><circle class="dot" cx="949" cy="312" r="6"/><circle class="dot" cx="1005" cy="340" r="6"/><circle class="dot" cx="886" cy="368" r="6"/><circle class="dot" cx="886" cy="396" r="6"/><circle class="dot" cx="886" cy="424" r="6"/></g>
+    <rect class="d" x="1108" y="520" width="132" height="28" rx="3"/><path class="d" d="M760 534H826M760 568H830M919 568H1155M1227 563l10 10M1237 563l-10 10"/><circle class="dot" cx="1038" cy="568" r="6"/>
+    <g class="d"><circle cx="47" cy="732" r="7"/><circle cx="47" cy="760" r="7"/><circle cx="47" cy="788" r="7"/><circle cx="47" cy="816" r="7"/><circle cx="351" cy="732" r="7"/><circle cx="351" cy="760" r="7"/><circle cx="351" cy="788" r="7"/><circle cx="351" cy="816" r="7"/><circle cx="655" cy="732" r="7"/><circle cx="655" cy="760" r="7"/><circle cx="655" cy="788" r="7"/><circle cx="655" cy="816" r="7"/><circle cx="959" cy="732" r="7"/><circle cx="959" cy="760" r="7"/><circle cx="959" cy="788" r="7"/><circle cx="959" cy="816" r="7"/><circle cx="1103" cy="732" r="7"/><circle cx="1103" cy="760" r="7"/><circle cx="1103" cy="788" r="7"/><circle cx="1103" cy="816" r="7"/></g>
+    <path class="d" d="M80 732H246M80 760H246M80 788H246M80 816H246M384 732q40 -18 80 0t80 0t64 -2M384 760q30 14 80 0t144 4M384 788q50 -12 110 2t114 -6M384 816q60 16 100 0t124 0M688 740h40l4 -18 14 18h30l4 -18 14 18h30l4 -18 14 18h70M688 768h80l4 -18 14 18h126M688 796h20l4 -18 14 18h90l4 -18 14 18h68M688 824h120l4 -18 14 18h86M1032 732H1080M1032 760H1080M1032 788H1080M1032 816H1080M1176 732H1224M1176 760H1224M1176 788H1224M1176 816H1224"/>
+    <circle class="dot" cx="130" cy="732" r="6"/><circle class="dot" cx="86" cy="760" r="6"/><circle class="dot" cx="86" cy="788" r="6"/><circle class="dot" cx="86" cy="816" r="6"/>
+    <path class="d" d="M40 854H222"/>
+    <circle cx="69" cy="898" r="4" style="fill:var(--accent)"/>
+    <path class="d" d="M40 924H100M254 924H376M530 924H577M730 924H777M931 924H1028M1182 924H1240"/>
+    <a href="#f1" aria-label="1, preset"><circle cx="248" cy="30" r="17"/><text x="248" y="37">1</text></a>
+    <a href="#f2" aria-label="2, snapshots"><circle cx="582" cy="30" r="17"/><text x="582" y="37">2</text></a>
+    <a href="#f3" aria-label="3, mix and output"><circle cx="838" cy="30" r="17"/><text x="838" y="37">3</text></a>
+    <a href="#f4" aria-label="4, undo and redo"><circle cx="1158" cy="30" r="17"/><text x="1158" y="37">4</text></a>
+    <a href="#f5" aria-label="5, path"><circle cx="364" cy="103" r="17"/><text x="364" y="110">5</text></a>
+    <a href="#f6" aria-label="6, route"><circle cx="786" cy="103" r="17"/><text x="786" y="110">6</text></a>
+    <a href="#f7" aria-label="7, snap and arrange"><circle cx="594" cy="174" r="17"/><text x="594" y="181">7</text></a>
+    <a href="#f8" aria-label="8, plane"><circle cx="560" cy="460" r="17"/><text x="560" y="467">8</text></a>
+    <a href="#f9" aria-label="9, values of the cursors"><circle cx="74" cy="646" r="17"/><text x="74" y="653">9</text></a>
+    <a href="#f10" aria-label="10, engine"><circle cx="930" cy="174" r="17"/><text x="930" y="181">10</text></a>
+    <a href="#f11" aria-label="11, random"><circle cx="1080" cy="174" r="17"/><text x="1080" y="181">11</text></a>
+    <a href="#f12" aria-label="12, controls"><circle cx="1200" cy="340" r="17"/><text x="1200" y="347">12</text></a>
+    <a href="#f13" aria-label="13, what moves it"><circle cx="1074" cy="534" r="17"/><text x="1074" y="541">13</text></a>
+    <a href="#f14" aria-label="14, sources"><circle cx="282" cy="774" r="17"/><text x="282" y="781">14</text></a>
+    <a href="#f15" aria-label="15, help line"><circle cx="252" cy="854" r="17"/><text x="252" y="861">15</text></a>
+    <a href="#f16" aria-label="16, pages"><circle cx="455" cy="920" r="17"/><text x="455" y="927">16</text></a>
+  </svg>
+  <ol class="legend">
+    <li id="f1"><i>1</i><span><b>PRESET</b> Click the name for the list: ten banks of ten, and seven more to start from. <b>SAVE FILE</b> and <b>LOAD FILE</b> are at its end.</span></li>
+    <li id="f2"><i>2</i><span><b>1 2 3 4</b> Snapshots. Click an empty one to store the sound, a full one to go there. Two or more full, and the slider under them morphs by hand.</span></li>
+    <li id="f3"><i>3</i><span><b>MIX</b> is how much of the effect you hear against the dry sound, <b>OUT</b> how loud it all is.</span></li>
+    <li id="f4"><i>4</i><span><b>UNDO</b> and <b>REDO</b>, up to a hundred gestures.</span></li>
+    <li id="f5"><i>5</i><span><b>A B C</b> The three slots. Click one to work on it. Its lamp switches it on and off.</span></li>
+    <li id="f6"><i>6</i><span><b>ROUTE</b> How the three are wired. See <a href="#path">path</a>.</span></li>
+    <li id="f7"><i>7</i><span><b>SNAP TO</b> keeps pitches on a scale or chord. <b>ARRANGE</b> places all cursors at once.</span></li>
+    <li id="f8"><i>8</i><span>The plane, with the cursors of this slot. See <a href="#plane">plane</a>.</span></li>
+    <li id="f9"><i>9</i><span>The three values of the chosen cursor. With several chosen, or none, they move together and keep their distances.</span></li>
+    <li id="f10"><i>10</i><span>The engine in this slot. See <a href="#engines">engines</a>.</span></li>
+    <li id="f11"><i>11</i><span><b>RANDOM</b> moves everything in the slot that isn't locked, as far as its slider says.</span></li>
+    <li id="f12"><i>12</i><span>The controls. <b>HEARS</b>, <b>MIX</b> and <b>SPREAD</b> are the same in every engine, the rest are its own.</span></li>
+    <li id="f13"><i>13</i><span>What moves the control you last touched, and how far. <b>ADD SOURCE</b> adds more, a formula, or a lane for the DAW.</span></li>
+    <li id="f14"><i>14</i><span>Sources. Drag a ring onto a control to connect it. See <a href="#modulation">modulation</a>.</span></li>
+    <li id="f15"><i>15</i><span>Says what the thing under the pointer does.</span></li>
+    <li id="f16"><i>16</i><span>The pages: <b>SOUND</b>, <b>MODULATION</b>, <b>XMOD</b>, <b>GRID</b>, <b>ANALYZER</b> and <b>SETUP</b>.</span></li>
+  </ol>
+</section>
+
+<section id="path">
+  <h2><i>3</i>path</h2>
+  <p class="lead">Three slots, one engine in each, and five ways to wire them.</p>
+  <div class="routes">
+    <figure><svg viewBox="0 0 200 110" aria-hidden="true"><path d="M0 55H200"/><rect x="18" y="38" width="36" height="34" rx="4"/><rect x="82" y="38" width="36" height="34" rx="4"/><rect x="146" y="38" width="36" height="34" rx="4"/><text x="36" y="60">A</text><text x="100" y="60">B</text><text x="164" y="60">C</text></svg><b>SERIAL</b><br>Each slot hears the one before it.</figure>
+    <figure><svg viewBox="0 0 200 110" aria-hidden="true"><path d="M0 55H18V27H116V55H200M18 55V83H116V55"/><rect x="48" y="10" width="36" height="34" rx="4"/><rect x="48" y="66" width="36" height="34" rx="4"/><rect x="146" y="38" width="36" height="34" rx="4"/><text x="66" y="32">A</text><text x="66" y="88">B</text><text x="164" y="60">C</text></svg><b>PARALLEL</b><br>A and B side by side, both into C.</figure>
+    <figure><svg viewBox="0 0 200 110" aria-hidden="true"><path d="M0 55H84V27H182V55H200M84 55V83H182V55"/><rect x="18" y="38" width="36" height="34" rx="4"/><rect x="114" y="10" width="36" height="34" rx="4"/><rect x="114" y="66" width="36" height="34" rx="4"/><text x="36" y="60">A</text><text x="132" y="32">B</text><text x="132" y="88">C</text></svg><b>SPLIT</b><br>A into both B and C, heard together.</figure>
+    <figure><svg viewBox="0 0 200 110" aria-hidden="true"><path d="M0 55H18V27H116V55H200M18 55V83H116V55"/><rect x="48" y="10" width="36" height="34" rx="4"/><rect x="48" y="66" width="36" height="34" rx="4"/><circle cx="116" cy="55" r="11"/><rect x="146" y="38" width="36" height="34" rx="4"/><text x="66" y="32">A</text><text x="66" y="88">B</text><text x="116" y="60">×</text><text x="164" y="60">C</text></svg><b>CROSS</b><br>A and B multiplied, then into C. It sounds only while both do.</figure>
+    <figure><svg viewBox="0 0 200 110" aria-hidden="true"><path d="M0 47H200M191 47V96H8V47"/><rect x="18" y="30" width="36" height="34" rx="4"/><rect x="82" y="30" width="36" height="34" rx="4"/><rect x="146" y="30" width="36" height="34" rx="4"/><text x="36" y="52">A</text><text x="100" y="52">B</text><text x="164" y="52">C</text></svg><b>FEEDBACK</b><br>In a row, and C back into A. A slider beside the route sets how much.</figure>
+  </div>
+  <h3>In every slot</h3>
+  <table class="keys">
+    <tr><th>HEARS</th><td><b>MAIN</b> is the path. <b>SIDE</b> is the sidechain. <b>RESAMPLE</b> is the recording that <b>CAPTURE</b> on <a href="#grid">grid</a> holds.</td></tr>
+    <tr><th>MIX</th><td>How much of the engine you hear against what went into it.</td></tr>
+    <tr><th>SPREAD</th><td>Stereo width. At 0 % every other cursor is on the left and the rest on the right. At 100 % all are in the middle.</td></tr>
+  </table>
+</section>
+
+<section id="plane">
+  <h2><i>4</i>plane</h2>
+  <p class="lead">Each dot is a cursor with three values: one across, one up, and one in the size of its halo.</p>
+  <div class="about">
+    <p>The name on the upright axis is a menu: it chooses which of two values runs up. The other one becomes the halo. What the three values are depends on the engine.</p>
+    <p>When something moves a cursor, a small blue dot shows where it is now, and the white one stays where you put it.</p>
+  </div>
+  <table class="keys">
+    <tr><th>Click</th><td>Add a cursor.</td></tr>
+    <tr><th>Double-click</th><td>Remove it.</td></tr>
+    <tr><th>Drag</th><td>Move the chosen cursors. Over empty space: choose several.</td></tr>
+    <tr><th>Wheel</th><td>Turn the halo.</td></tr>
+    <tr><th>Shift</th><td>Drag finely.</td></tr>
+    <tr><th>Alt</th><td>Keep to one axis.</td></tr>
+    <tr><th>Ctrl or Cmd</th><td>Pull on a rubber band: the cursors follow late and smoothly.</td></tr>
+    <tr><th>ARRANGE</th><td>Spread all cursors evenly, on the harmonics of the lowest, or on a chord.</td></tr>
+    <tr><th>SNAP TO</th><td>Eleven scales and chords, or <b>MIDI</b>: the last chord you played. For engines whose cursors have a pitch.</td></tr>
+  </table>
+</section>
+
+<div class="part" id="engines">
+  <h2><i>5</i>engines</h2>
+  <p class="lead">Six. Put any of them in any slot, more than once if you like. Drag the dots below to see what they do.</p>
+</div>
+
+<section id="chisel">
+  <h2>chisel</h2>
+  <div class="about">
+    <p class="lead">A filter you draw. Each cursor is a band of the spectrum, up to 16 cursors.</p>
+    <p>A band with a positive width lets sound through, and everything outside the bands goes. A negative width cuts a hole instead. With holes only, the rest passes untouched.</p>
+    <p>At the left edge of the plane a band turns into a low-pass, and a hole into a high-pass.</p>
+  </div>
+  <div class="toy" data-engine="chisel"></div>
+  <table class="range">
+    <tr><th>PITCH</th><td>20.0 Hz to 20.00 kHz</td><td>The middle of the band.</td></tr>
+    <tr><th>WIDTH</th><td>-60.0 st to 60.0 st</td><td>How wide it is, in semitones. Below zero it cuts.</td></tr>
+    <tr><th>GAIN</th><td>-inf dB to +18.0 dB</td><td>How loud the band is.</td></tr>
+    <tr><th>SLOPE</th><td>0.1 st to 36.0 st</td><td>How soft the edges are. Small is steep. Only in the linear-phase form.</td></tr>
+    <tr><th>BUMP</th><td>0 % to 100 %</td><td>A resonance on the edges.</td></tr>
+    <tr><th>X-ENV</th><td>-100 % to 100 %</td><td>The sidechain plays the bands. Above zero, what it has in a band opens that band. Below, it pushes it down.</td></tr>
+    <tr><th>FLIP</th><td>0 % to 100 %</td><td>Turns each band upside down: its low notes come out high. Only in the linear-phase form.</td></tr>
+    <tr><th>TRANSPOSE</th><td>-24.0 st to 24.0 st</td><td>Moves all bands. The sound in them keeps its pitch.</td></tr>
+    <tr><th>PHASE</th><td>LINEAR, MIN</td><td><b>LINEAR</b> keeps attacks in place and is precise, but late. It needs <b>SPECTRAL</b> in <a href="#setup">setup</a>; without it you hear <b>MIN</b>, which has no latency.</td></tr>
+    <tr><th>TRACK</th><td>FREE, F0</td><td><b>F0</b> moves the bands with the pitch of the input.</td></tr>
+  </table>
+</section>
+
+<section id="reson">
+  <h2>reson</h2>
+  <div class="about">
+    <p class="lead">Strings that ring when sound hits them. Each cursor is one string, up to 16 cursors.</p>
+    <p>Tune them to a chord and drums turn into a harp. Tune them low and short and they are pipes and boxes.</p>
+    <p>At the top of the plane a string holds for ever.</p>
+  </div>
+  <div class="toy" data-engine="reson"></div>
+  <table class="range">
+    <tr><th>PITCH</th><td>2.0 Hz to 4.00 kHz</td><td>The note of the string. At the low end you hear single echoes.</td></tr>
+    <tr><th>DECAY</th><td>10 ms to HOLD</td><td>How long it rings.</td></tr>
+    <tr><th>GAIN</th><td>-inf dB to +6.0 dB</td><td>How loud it is.</td></tr>
+    <tr><th>DAMP</th><td>0 % to 100 %</td><td>How fast the high overtones die. Low is steel, high is felt.</td></tr>
+    <tr><th>WARP</th><td>0 % to 100 %</td><td>Makes the string stiff, so that its overtones go out of tune: from string to bar to bell.</td></tr>
+    <tr><th>PHASE</th><td>0 % to 100 %</td><td>Takes out the even overtones. At the top it is hollow, like a reed pipe.</td></tr>
+    <tr><th>PREDELAY</th><td>0.0 ms to 250 ms</td><td>How long the sound takes to reach the strings.</td></tr>
+    <tr><th>TRACK</th><td>FREE, MIDI, F0</td><td>Moves all strings with the last MIDI note, or with the pitch of the input. At middle C they are where you put them.</td></tr>
+    <tr><th>EXCITER</th><td>INPUT, SIDE, GATE</td><td>What strikes them: the input, the sidechain, or only the attacks of the input.</td></tr>
+    <tr><th>ROTATE</th><td>0 % to 100 %</td><td>Lets neighbours pass their sound to each other.</td></tr>
+  </table>
+</section>
+
+<section id="loris">
+  <h2>loris</h2>
+  <div class="about">
+    <p class="lead">Pure tones that your sound opens and closes. Each cursor is one tone, up to 16 cursors.</p>
+    <p>In <b>GEN</b> you place the tones, and each gets louder when the input has something near its pitch. That makes a vocoder that sings a chord.</p>
+    <p>In <b>MORPH</b> it finds the 16 strongest tones in the input and rebuilds the sound from them. The middle of the plane leaves a tone as it was found; away from it, it is moved by up to two octaves.</p>
+  </div>
+  <div class="toy" data-engine="loris"></div>
+  <table class="range">
+    <tr><th>PITCH</th><td>20.0 Hz to 20.00 kHz</td><td>The pitch the cursor listens to, and sings.</td></tr>
+    <tr><th>NOISE</th><td>0 % to 100 %</td><td>From tone to tuned breath. In <b>MORPH</b> this axis is the level of the tone.</td></tr>
+    <tr><th>GAIN</th><td>-inf dB to +6.0 dB</td><td>How loud it is.</td></tr>
+    <tr><th>MODE</th><td>GEN, MORPH</td><td>Your own tones, or those of the input. <b>MORPH</b> needs <b>SPECTRAL</b> in <a href="#setup">setup</a>.</td></tr>
+    <tr><th>RATIO</th><td>0.00x to 4.00x</td><td>What it sings against what it hears. 2x is an octave higher. At 0 the tones stop, and click when you move them. For <b>GEN</b>.</td></tr>
+    <tr><th>SHAPE</th><td>0 % to 100 %</td><td>The wave: a soft sine at 0 %, a triangle at 50 %, a buzzing pulse at 100 %.</td></tr>
+    <tr><th>FOLLOW</th><td>-100 % to 100 %</td><td>At 100 % the input plays the tones. At 0 % they drone. Below zero they step back when it is loud. For <b>GEN</b>.</td></tr>
+    <tr><th>REACT</th><td>0.0 ms to 500 ms</td><td>How slowly they follow. Long gives pads, 0 gives ring modulation. For <b>GEN</b>.</td></tr>
+    <tr><th>SELECT</th><td>0 % to 100 %</td><td>How closely each tone listens to its own pitch. At 0 % all hear everything. For <b>GEN</b>.</td></tr>
+    <tr><th>MORPH</th><td>0 % to 100 %</td><td>From the tones of the input to those of the sidechain. For <b>MORPH</b>.</td></tr>
+  </table>
+</section>
+
+<section id="grain">
+  <h2>grain</h2>
+  <div class="about">
+    <p class="lead">Players that read the last ten seconds in small pieces, at any pitch. Each has one cursor, up to 8 cursors.</p>
+    <p>Across is how far back a player reads, up is how far it shifts the pitch. All the way down it stops and repeats one moment.</p>
+    <p><b>FREEZE</b>, or a right-click on a cursor, keeps what it plays while everything else goes on.</p>
+  </div>
+  <div class="toy" data-engine="grain"></div>
+  <table class="range">
+    <tr><th>DELAY</th><td>0 ms to 10.00 s</td><td>How far back it reads.</td></tr>
+    <tr><th>SHIFT</th><td>STALL to +48.0 st</td><td>The pitch, in semitones. <b>STALL</b> stands still.</td></tr>
+    <tr><th>GAIN</th><td>-inf dB to +6.0 dB</td><td>How loud it is.</td></tr>
+    <tr><th>WINDOW</th><td>4.0 ms to 2000 ms</td><td>How long a grain is. Short ones buzz, long ones stutter and smear.</td></tr>
+    <tr><th>DETECT</th><td>0 % to 100 %</td><td>Looks for a good place to join two grains. High is smooth, 0 % is rough.</td></tr>
+    <tr><th>PSI-SYNC</th><td>OFF, ON</td><td>Makes each grain two waves of the input long, when it has a clear pitch. Good for single notes and voices.</td></tr>
+    <tr><th>RATE</th><td>-200 % to 200 %</td><td>How fast a grain is played. Below zero it runs backwards.</td></tr>
+    <tr><th>FEEDBACK</th><td>0 % to 110 %</td><td>Sends the grains round again. With a shift they climb or fall each time.</td></tr>
+    <tr><th>ROTATE</th><td>0 % to 100 %</td><td>Turns left into right on each round. 100 % is ping-pong.</td></tr>
+  </table>
+</section>
+
+<section id="tape">
+  <h2>tape</h2>
+  <div class="about">
+    <p class="lead">One loop of tape and many heads that play it. Each head is a cursor, up to 32 cursors.</p>
+    <p>Across is how far behind the recording a head sits, from a millisecond to half a minute. Up is the pitch of its filter.</p>
+    <p>Move a head and its pitch bends, as on a real machine.</p>
+  </div>
+  <div class="toy" data-engine="tape"></div>
+  <table class="range">
+    <tr><th>DELAY</th><td>1 ms to 30.00 s</td><td>How late the echo is.</td></tr>
+    <tr><th>CUTOFF</th><td>40.0 Hz to 18.00 kHz</td><td>The pitch of a band-pass on this head. It does nothing while <b>Q</b> is at 0.</td></tr>
+    <tr><th>GAIN</th><td>-inf dB to +6.0 dB</td><td>How loud it is.</td></tr>
+    <tr><th>SPEED</th><td>0.10x to 2.00x</td><td>The speed of the tape. Slow it down, and what is on it drops in pitch.</td></tr>
+    <tr><th>FADE</th><td>0.0 ms to 250 ms</td><td>Above 0, a head you move fades to its new place and doesn't bend.</td></tr>
+    <tr><th>Q</th><td>0.0 to 12.0</td><td>How narrow the filter of each head is. 0 switches it off.</td></tr>
+    <tr><th>FEEDBACK</th><td>0 % to 110 %</td><td>How much goes back on the tape. Above 100 % it builds up until the tape saturates.</td></tr>
+    <tr><th>ROTATE</th><td>0 % to 100 %</td><td>Turns left into right on each round. 100 % is ping-pong.</td></tr>
+  </table>
+</section>
+
+<section id="space-fold">
+  <h2>space/fold</h2>
+  <div class="about">
+    <p class="lead">Places around you, and a wavefolder. Each cursor is one place the sound comes from, up to 8 cursors.</p>
+    <p>A place further away is later, quieter and duller. Move it, and its pitch bends as a passing car's does.</p>
+    <p>A limiter at the end catches what gets too loud, which makes this a good engine for the last slot.</p>
+  </div>
+  <div class="toy" data-engine="space-fold"></div>
+  <table class="range">
+    <tr><th>DISTANCE</th><td>0.0 m to 50.0 m</td><td>How far away it is. 50 m is 150 ms late.</td></tr>
+    <tr><th>AZIMUTH</th><td>-100 % to 100 %</td><td>From left to right.</td></tr>
+    <tr><th>DRIVE</th><td>-inf dB to +6.0 dB</td><td>How loud it is, and how hard it goes into the folder.</td></tr>
+    <tr><th>FOLD</th><td>0 % to 100 %</td><td>Folds the peaks of the wave back down. More is brighter and harsher.</td></tr>
+    <tr><th>SYMMETRY</th><td>0 % to 100 %</td><td>Folds one side more than the other, for a warmer tone.</td></tr>
+    <tr><th>AIR DAMP</th><td>0 % to 100 %</td><td>How much treble the distance takes.</td></tr>
+    <tr><th>DOPPLER</th><td>5.0 ms to 2000 ms</td><td>How slowly a place follows its cursor. Short bends the pitch hard, long hardly at all.</td></tr>
+    <tr><th>LIMITER</th><td>OFF, ON</td><td>Keeps the slot below 0 dB.</td></tr>
+  </table>
+</section>
+
+<section id="modulation">
+  <h2><i>6</i>modulation</h2>
+  <p class="lead">Anything can move. Drag the ring of a source onto a slider or a cursor.</p>
+  <div class="about">
+    <p>Or click the ring, and then the control. With Ctrl or Cmd held, the connection starts at 0 %. Set how far it reaches in the list under the controls.</p>
+    <p>On a slider, the blue band is how far its sources reach and the dots are where the cursors are. Click the curve of a source to open its settings.</p>
+    <p><b>PER CURSOR</b> gives every cursor a value of its own. One source then moves 16 strings in 16 ways.</p>
+    <p>Sources can move other sources, in this order: input and MIDI, <b>MACRO</b>, <b>AGITATE</b>, <b>PEAK</b>. Each can move those after it.</p>
+  </div>
+  <h3>From the input and from MIDI</h3>
+  <table class="keys">
+    <tr><th>AMP</th><td>How loud the input is.</td></tr>
+    <tr><th>FLUX</th><td>How much in it is new: its attacks.</td></tr>
+    <tr><th>F0</th><td>Its pitch.</td></tr>
+    <tr><th>CONF</th><td>How clear that pitch is.</td></tr>
+    <tr><th>BRIGHT</th><td>How bright it is.</td></tr>
+    <tr><th>VEL</th><td>How hard the last MIDI note was struck.</td></tr>
+    <tr><th>PRESS</th><td>The pressure on a held key.</td></tr>
+    <tr><th>SLIDE</th><td>The slide along a key (MPE).</td></tr>
+  </table>
+</section>
+
+<section id="macro">
+  <h2>macro</h2>
+  <p class="lead">Four controls for you or the DAW, with a memory.</p>
+  <table class="range">
+    <tr><th>VALUE</th><td>0 % to 100 %</td><td>Where it is.</td></tr>
+    <tr><th>SMOOTH</th><td>0 ms to 10.00 s</td><td>How slowly it gets there.</td></tr>
+    <tr><th>DELAY</th><td>0 ms to 4.00 s</td><td>How late. With <b>PER CURSOR</b> they follow your hand one after another.</td></tr>
+    <tr><th>LOOP</th><td>0 % to 100 %</td><td>Repeats what you did, as long as the delay. 100 % repeats it for ever.</td></tr>
+  </table>
+</section>
+
+<section id="agitate">
+  <h2>agitate</h2>
+  <p class="lead">Four wanderers that go from one random value to the next. <b>RUNNING</b> starts and stops them.</p>
+  <table class="range">
+    <tr><th>FREQ</th><td>0.0 Hz to 40.0 Hz</td><td>How many steps in a second.</td></tr>
+    <tr><th>EASE</th><td>-100 % to 100 %</td><td>The curve between two steps: whether it moves early or late.</td></tr>
+    <tr><th>SLANT</th><td>-100 % to 100 %</td><td>Below zero it jumps up and glides down. Above, the other way round.</td></tr>
+    <tr><th>CYCLIC</th><td>0 % to 100 %</td><td>How much it repeats itself. At 100 % it is a pattern of 16 steps.</td></tr>
+    <tr><th>JITTER</th><td>0 % to 100 %</td><td>Makes the steps uneven in time.</td></tr>
+  </table>
+</section>
+
+<section id="peak">
+  <h2>peak</h2>
+  <p class="lead">Four envelopes that rise and fall when something sets them off.</p>
+  <p><b>TRIGGERED BY</b> chooses what: attacks in the input, MIDI notes, an <b>AGITATE</b>, or the button only. <b>LOOP</b> lets it run on.</p>
+  <table class="range">
+    <tr><th>TIME</th><td>5 ms to 10.00 s</td><td>How long it takes.</td></tr>
+    <tr><th>SLANT</th><td>0 % to 100 %</td><td>Where its top is. 0 % is struck, 100 % is a swell.</td></tr>
+    <tr><th>EASE</th><td>-100 % to 100 %</td><td>How thin or fat its sides are.</td></tr>
+    <tr><th>DELAY</th><td>0 ms to 2.00 s</td><td>How long it waits before it starts.</td></tr>
+    <tr><th>REPEAT</th><td>1 to 16</td><td>How many times it runs.</td></tr>
+    <tr><th>CHANCE</th><td>0 % to 100 %</td><td>How often it obeys.</td></tr>
+  </table>
+</section>
+
+<section id="formulas">
+  <h2>formulas</h2>
+  <p class="lead">Double-click a slider and type <code>=</code>. What follows is worked out for every cursor, all the time.</p>
+<pre>= f0 + spread(i) * 0.12 * m1</pre>
+  <p>This puts the cursors on the pitch of the input, and <b>MACRO 1</b> pulls them apart.</p>
+  <table class="keys">
+    <tr><th>Sources</th><td><code>m1</code> to <code>m4</code>, <code>ag1</code> to <code>ag4</code>, <code>pk1</code> to <code>pk4</code>, and <code>a1</code> to <code>a64</code> for lanes of the DAW</td></tr>
+    <tr><th>The input</th><td><code>amp</code> <code>flux</code> <code>f0</code> <code>conf</code> <code>bright</code></td></tr>
+    <tr><th>The note</th><td><code>vel</code> <code>press</code> <code>slide</code> <code>trk</code></td></tr>
+    <tr><th>The cursor</th><td><code>i</code> runs from 0 to 1 over the cursors, <code>n</code> is how many there are</td></tr>
+    <tr><th>Functions</th><td><code>min</code> <code>max</code> <code>clamp(x, lo, hi)</code> <code>sin</code> <code>abs</code> <code>spread(i)</code> <code>quant(x, steps)</code> <code>slew(x, up_ms, down_ms)</code> <code>sah(x, trigger)</code></td></tr>
+  </table>
+</section>
+
+<section id="grid">
+  <h2><i>7</i>grid</h2>
+  <p class="lead">Sixteen cells, and each holds a whole sound. Click from one to another and Array moves between them.</p>
+  <div class="cells">
+    <svg viewBox="0 0 402 402" aria-hidden="true">
+      <g id="cells"><rect class="full on" x="1" y="1" width="94" height="94" rx="4"/><rect class="full" x="103" y="1" width="94" height="94" rx="4"/><rect class="full" x="205" y="1" width="94" height="94" rx="4"/><rect class="full" x="307" y="1" width="94" height="94" rx="4"/><rect class="full" x="1" y="103" width="94" height="94" rx="4"/><rect class="full" x="103" y="103" width="94" height="94" rx="4"/><rect x="205" y="103" width="94" height="94" rx="4"/><rect x="307" y="103" width="94" height="94" rx="4"/><rect x="1" y="205" width="94" height="94" rx="4"/><rect x="103" y="205" width="94" height="94" rx="4"/><rect x="205" y="205" width="94" height="94" rx="4"/><rect x="307" y="205" width="94" height="94" rx="4"/><rect x="1" y="307" width="94" height="94" rx="4"/><rect x="103" y="307" width="94" height="94" rx="4"/><rect x="205" y="307" width="94" height="94" rx="4"/><rect x="307" y="307" width="94" height="94" rx="4"/></g>
+      <circle cx="28" cy="60" r="3"/><circle cx="38" cy="54" r="3"/><circle cx="48" cy="49" r="3"/><circle cx="59" cy="41" r="3"/><circle cx="72" cy="36" r="3"/>
+      <circle cx="130" cy="34" r="3"/><circle cx="130" cy="46" r="3"/><circle cx="131" cy="58" r="3"/><circle cx="133" cy="70" r="3"/><circle cx="170" cy="46" r="3"/>
+      <circle cx="232" cy="64" r="3"/><circle cx="245" cy="38" r="3"/><circle cx="262" cy="70" r="3"/><circle cx="276" cy="48" r="3"/>
+      <circle cx="334" cy="50" r="3"/><circle cx="346" cy="50" r="3"/><circle cx="358" cy="50" r="3"/><circle cx="370" cy="50" r="3"/>
+      <circle cx="32" cy="170" r="3"/><circle cx="64" cy="142" r="3"/>
+      <circle cx="132" cy="140" r="3"/><circle cx="144" cy="152" r="3"/><circle cx="156" cy="164" r="3"/><circle cx="168" cy="176" r="3"/>
+      <text x="10" y="20">1</text><text x="112" y="20">2</text><text x="214" y="20">3</text><text x="316" y="20">4</text><text x="10" y="122">5</text><text x="112" y="122">6</text><text x="214" y="122">7</text><text x="316" y="122">8</text><text x="10" y="224">9</text><text x="112" y="224">10</text><text x="214" y="224">11</text><text x="316" y="224">12</text><text x="10" y="326">13</text><text x="112" y="326">14</text><text x="214" y="326">15</text><text x="316" y="326">16</text>
+    </svg>
+    <div>
+      <table class="keys">
+        <tr><th>Click</th><td>An empty cell: store the sound. A full one: go there.</td></tr>
+        <tr><th>Shift-click</th><td>Store over it.</td></tr>
+        <tr><th>Alt-click</th><td>Empty it.</td></tr>
+        <tr><th>MORPH</th><td>The time between cells with the same route and engines. All values glide.</td></tr>
+        <tr><th>CROSSFADE</th><td>The time between cells that are built differently.</td></tr>
+        <tr><th>NOTES FROM</th><td>Sixteen MIDI notes from here up go to the cells.</td></tr>
+      </table>
+      <h3>Capture</h3>
+      <p>Array always keeps the last 30 seconds of its output. <b>FREEZE</b> holds them, and a slot that hears <b>RESAMPLE</b> plays them in a loop.</p>
+      <p><b>EXPORT WAV</b> makes a file of it. <b>LOAD WAV</b> puts a file in its place.</p>
+    </div>
+  </div>
+</section>
+
+<section id="xmod">
+  <h2><i>8</i>xmod</h2>
+  <p class="lead">All Zerosize plugins on your computer see each other. Let something in one move something in another.</p>
+  <ol class="steps">
+    <li>Open <b>XMOD</b>. Rows are where it comes from, columns where it goes.</li>
+    <li>Click the cell where the two meet.</li>
+    <li>Press <b>+ ROUTE</b>, and choose a source and a destination.</li>
+    <li>Set <b>DEPTH</b> and <b>CURVE</b>. <b>INV</b> turns it over.</li>
+    <li><b>MUTE ALL ROUTES</b> lets you hear it without.</li>
+  </ol>
+  <h3>Good to know</h3>
+  <p>Your project keeps the routes. They carry audio too: one plugin can feed the sidechain of another.</p>
+  <p>A plugin that is moved by another waits for it. Your DAW makes up for the wait as it does for any latency.</p>
+</section>
+
+<section id="setup">
+  <h2><i>9</i>setup</h2>
+  <table class="keys">
+    <tr><th>LATENCY</th><td><b>REALTIME</b> has none. <b>SPECTRAL</b> is 2048 samples late (43 ms at 48 kHz), and lets <b>CHISEL</b> use <b>LINEAR</b> and <b>LORIS</b> use <b>MORPH</b>. Your DAW makes up for it. One slot on a path can work on the spectrum: the first that wants to.</td></tr>
+    <tr><th>WINDOW</th><td>The size, from 60 % to 250 %. Or drag the lower right corner.</td></tr>
+    <tr><th>COLOURS</th><td><b>DARK</b> or <b>LIGHT</b>, for this project.</td></tr>
+    <tr><th>STATION</th><td>The space station behind the pages, on or off.</td></tr>
+  </table>
+  <h3>Analyzer</h3>
+  <p>The spectrum of the input as a thin line and of the output in blue, and how loud the input, the sidechain and the output are.</p>
+</section>
+
+<section id="shortcuts">
+  <h2><i>10</i>shortcuts</h2>
+  <table class="keys">
+    <tr><th>Double-click</th><td>On a slider: type a value, such as <code>440 Hz</code>, <code>-6 dB</code> or <code>250 ms</code>, or a formula with <code>=</code>.</td></tr>
+    <tr><th>Alt-click</th><td>On a slider: back to the default.</td></tr>
+    <tr><th>Right-click</th><td>On a slider: lock it against <b>RANDOM</b>. On a cursor of <b>GRAIN</b>: freeze it.</td></tr>
+    <tr><th>R</th><td>Over a slider: a random value for this one alone.</td></tr>
+    <tr><th>Ctrl or Cmd, Z</th><td>Undo. With Shift, redo. On <b>XMOD</b> it takes back the last change of a route.</td></tr>
+    <tr><th>Escape</th><td>Put back a source you picked up, or leave what you were typing.</td></tr>
+  </table>
+</section>
+
+<section id="help">
+  <h2><i>11</i>if it is silent</h2>
+  <table class="keys">
+    <tr><th>No sound</th><td>Does sound reach it? Look at <b>IN</b> on <b>ANALYZER</b>. Is the lamp of each slot on? Does a slot hear <b>SIDE</b> with nothing on the sidechain, or <b>RESAMPLE</b> before you captured something?</td></tr>
+    <tr><th>No effect</th><td>Turn up <b>MIX</b>, at the top and in the slot.</td></tr>
+    <tr><th>MORPH or LINEAR does nothing</th><td>Set <b>LATENCY</b> to <b>SPECTRAL</b> in setup.</td></tr>
+    <tr><th>CUTOFF does nothing</th><td>In <b>TAPE</b>, turn up <b>Q</b>.</td></tr>
+    <tr><th>MIDI does nothing</th><td>Your DAW may not send notes to effects. Use <b>Array MIDI</b>.</td></tr>
+    <tr><th>macOS won't load it</th><td>Clear the download mark. This is for VST3; the <a href="https://github.com/zerosize-audio/array#install">readme</a> has the other formats.</td></tr>
+  </table>
+<pre>xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Array.vst3</pre>
+  <p>Something else? <a href="https://github.com/zerosize-audio/array/issues">Tell us</a>, and say which system, DAW and format you use.</p>
+</section>
+
+<footer>
+  Array by Zerosize Audio<br>
+  <a href="https://github.com/zerosize-audio/array">source</a> · <a href="https://github.com/zerosize-audio/array/blob/main/docs/presets.md">all presets</a> · <a href="https://github.com/zerosize-audio/array/blob/main/docs/demos.md">sound demos</a>
+</footer>
+</main>
+</div>
+</body>
+</html>

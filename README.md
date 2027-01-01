@@ -10,7 +10,7 @@ It is a CLAP and VST3 plugin for macOS, Windows and Linux, and an Audio Unit on 
 
 **It is young.** This is version 0.1.0. Expect rough edges, and please [report](https://github.com/zerosize-audio/array/issues) what you find.
 
-[Engines](#engines) · [Install](#install) · [Using it](#using-it) · [XMOD](#xmod-modulation-between-plugins) · [Expressions](#expressions) · [Sound demos](#sound-demos) · [Building](#building) · [Contributing](#contributing) · [License](#license-and-credits)
+**[User guide](https://zerosize-audio.github.io/array/)** · [Engines](#engines) · [Install](#install) · [Using it](#using-it) · [XMOD](#xmod-modulation-between-plugins) · [Expressions](#expressions) · [Sound demos](#sound-demos) · [Building](#building) · [Contributing](#contributing) · [License](#license-and-credits)
 
 ## Engines
 
@@ -48,6 +48,8 @@ Your DAW will list two plugins. **Array** is an audio effect with a sidechain. *
 ## Using it
 
 Everything that makes the sound is on one page, **SOUND**, in the order of the sound: the path through the three slots at the top, the slot you clicked with its plane of cursors and its controls, and along the bottom everything that can move a control. The line above the tabs says what the thing under the pointer does.
+
+The [user guide](https://zerosize-audio.github.io/array/) explains every engine and control, with drawings you can play with. It is `docs/index.html`, and a test keeps its tables in step with the code.
 
 - **Presets:** click the name in the header for the list, a bank first and then a preset. The arrows beside the name step through all of them. MACRO 1 has a job in each, and the line above the tabs says which when you point at the name. SAVE FILE and LOAD FILE at the end of the list keep a sound outside the project.
 - **Path:** click a slot to work on it, and its lamp to switch it off. ROUTE rewires the three.
