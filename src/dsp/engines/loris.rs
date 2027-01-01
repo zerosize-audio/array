@@ -73,6 +73,61 @@ impl Partials {
     }
 }
 
+/// From a bin's magnitude to a sine's amplitude: a Hann window halves it, a real transform splits
+/// it again.
+const SCALE: f32 = 4.0 / SIZE as f32;
+/// Rounds of measuring close partials against each other.
+const SWEEPS: usize = 3;
+/// Further away than this many bins a partial is too weak to disturb another.
+const REACH: usize = 8;
+
+/// A steady sine as the transform sees it.
+#[derive(Clone, Copy)]
+struct Sine {
+    bin: usize,
+    /// Its pitch, in bins.
+    place: f32,
+    amp: Complex32,
+    /// `sin(PI * place)`, which every bin needs.
+    turn: f32,
+}
+
+impl Sine {
+    fn new(bin: usize, place: f32) -> Self {
+        Self {
+            bin,
+            place,
+            amp: Complex32::default(),
+            turn: (PI * place).sin(),
+        }
+    }
+
+    /// The transform of a Hann window around `place`, in bin `k`. Its sign alternates from bin to
+    /// bin.
+    fn at(&self, k: usize) -> f32 {
+        let u = k as f32 - self.place;
+        let sign = if k.is_multiple_of(2) { 1.0 } else { -1.0 };
+        if u.abs() < 1e-3 {
+            sign
+        } else if (u.abs() - 1.0).abs() < 1e-3 {
+            0.5 * sign
+        } else {
+            -self.turn / (PI * u * (1.0 - u * u))
+        }
+    }
+}
+
+impl std::ops::Neg for Sine {
+    type Output = Self;
+
+    fn neg(self) -> Self {
+        Self {
+            amp: -self.amp,
+            ..self
+        }
+    }
+}
+
 /// Finds the strongest partials of a stream and keeps each on its lane while it lasts.
 struct Tracker {
     history: History,
@@ -85,6 +140,9 @@ struct Tracker {
     /// The lanes that sound, from the lowest to the highest partial, then the silent ones.
     order: [usize; MAX_PARTIALS],
     sounding: usize,
+    /// How much each partial strayed in pitch since the frame before, from 0 for a steady tone
+    /// to 1 for noise, and for one that is new.
+    stray: Lanes<MAX_PARTIALS>,
     /// The pitch whose multiples the partials are, as far as they have one.
     root: f32,
 }
@@ -99,6 +157,7 @@ impl Tracker {
             now: Partials::default(),
             order: std::array::from_fn(|i| i),
             sounding: 0,
+            stray: Lanes::splat(1.0),
             root: 100.0,
         }
     }
@@ -144,14 +203,10 @@ impl Tracker {
             .map(|(i, _)| i)
     }
 
-    /// The partial that peaks in `bin`. In a dense set its neighbours may be close.
-    fn measure(&self, bin: usize, sr: f32, is_dense: bool) -> Partial {
-        // A Hann window halves the amplitude of a sine, a real transform splits it again.
-        const SCALE: f32 = 4.0 / SIZE as f32;
+    /// The partial that peaks in `bin`, if it has the bins around it to itself.
+    fn measure(&self, bin: usize, sr: f32) -> Partial {
         let power = self.power[bin];
-        let offset = -(self.derived[bin] * self.spectrum[bin].conj()).im / power;
-        let offset = offset.clamp(-1.0, 1.0);
-        let hz = (bin as f32 + offset) * sr / SIZE as f32;
+        let hz = (bin as f32 + self.offset(bin)) * sr / SIZE as f32;
         let sum = |r: usize| -> f32 {
             self.power[bin.saturating_sub(r)..=(bin + r).min(BINS - 1)]
                 .iter()
@@ -159,12 +214,6 @@ impl Tracker {
         };
         // The main lobe spans two bins on either side.
         let lobe = sum(2);
-        if is_dense {
-            let (shape, noise) = self.fit(bin, offset, lobe);
-            // An oscillator with noise `b` has 1 + b times the power of a pure one.
-            let amp = (lobe / shape / (1.0 + noise)).sqrt() * SCALE;
-            return [hz, amp, noise];
-        }
         let around = sum(6);
         [
             hz,
@@ -174,25 +223,73 @@ impl Tracker {
         ]
     }
 
-    /// Lay a steady sine over a lobe: the power of its shape, and how much of the lobe's power
-    /// it leaves unexplained, 0..=1.
-    fn fit(&self, bin: usize, offset: f32, lobe: f32) -> (f32, f32) {
-        let (mut dot, mut shape) = (Complex32::default(), 0.0);
-        for (k, v) in self.spectrum[bin - 2..=bin + 2].iter().enumerate() {
-            // The transform of a Hann window, whose sign alternates from bin to bin.
-            let u = k as f32 - 2.0 - offset;
-            let w = if u.abs() < 1e-3 {
-                1.0
-            } else if (u.abs() - 1.0).abs() < 1e-3 {
-                0.5
-            } else {
-                (PI * u).sin() / (PI * u * (1.0 - u * u))
-            };
-            dot += v * if k % 2 == 0 { w } else { -w };
-            shape += w * w;
+    /// How far from `bin` the partial in it lies, in bins.
+    fn offset(&self, bin: usize) -> f32 {
+        let (v, d) = (self.spectrum[bin], self.derived[bin]);
+        let offset = -(d * v.conj()).im / v.norm_sqr().max(f32::MIN_POSITIVE);
+        offset.clamp(-1.0, 1.0)
+    }
+
+    /// Add a sine to both spectra, or take it away.
+    fn add(&mut self, sine: Sine) {
+        let first = sine.bin.saturating_sub(REACH);
+        for k in first..=(sine.bin + REACH).min(BINS - 1) {
+            let v = sine.amp * sine.at(k);
+            self.spectrum[k] += v;
+            // Under the window's derivative: the same, times `i` and the distance.
+            let u = k as f32 - sine.place;
+            self.derived[k] += Complex32::new(-v.im * u, v.re * u);
         }
-        let rest = 1.0 - dot.norm_sqr() / (shape * lobe);
-        (shape, rest.clamp(0.0, 1.0))
+    }
+
+    /// Lay a steady sine over what is in `bin` and two bins on either side. Returns it with the
+    /// power of its shape and that of the bins.
+    fn fit(&self, bin: usize) -> (Sine, f32, f32) {
+        let mut sine = Sine::new(bin, bin as f32 + self.offset(bin));
+        let (mut dot, mut shape, mut power) = (Complex32::default(), 0.0, 0.0);
+        for k in bin - 2..=(bin + 2).min(BINS - 1) {
+            let w = sine.at(k);
+            dot += self.spectrum[k] * w;
+            shape += w * w;
+            power += self.spectrum[k].norm_sqr();
+        }
+        sine.amp = dot / shape;
+        (sine, shape, power)
+    }
+
+    /// Measure the partials that peak in `bins`, the strongest first, which may be close to each
+    /// other. Each is measured with the others taken out of the spectrum, over and over, because
+    /// at first those are known badly too.
+    fn resolve(&mut self, bins: &[(f32, usize)], sr: f32) -> [Partial; MAX_PARTIALS] {
+        let mut sines = [Sine::new(0, 0.0); MAX_PARTIALS];
+        let mut out = [[0.0; 3]; MAX_PARTIALS];
+        for sweep in 0..SWEEPS {
+            for (i, &(_, bin)) in bins.iter().enumerate() {
+                if sweep > 0 {
+                    self.add(sines[i]);
+                }
+                let (sine, shape, power) = self.fit(bin);
+                self.add(-sine);
+                sines[i] = sine;
+                let rest = 1.0 - sine.amp.norm_sqr() * shape / power.max(f32::MIN_POSITIVE);
+                out[i] = [
+                    sine.place * sr / SIZE as f32,
+                    (power / shape).sqrt() * SCALE,
+                    rest.clamp(0.0, 1.0),
+                ];
+            }
+        }
+        // Next to a much stronger one it is what the fit left of that.
+        let sines = &sines[..bins.len()];
+        for (sine, partial) in sines.iter().zip(&mut out) {
+            let hides = |o: &Sine| {
+                (o.place - sine.place).abs() < 4.0 && o.amp.norm() * 0.1 > sine.amp.norm()
+            };
+            if sines.iter().any(hides) {
+                partial[1] = 0.0;
+            }
+        }
+        out
     }
 
     /// Find the pitch that explains the partials best: most of them are multiples of it, and it
@@ -263,11 +360,14 @@ impl Tracker {
         for (p, v) in self.power.iter_mut().zip(&self.spectrum) {
             *p = v.norm_sqr();
         }
+        let is_dense = count > N;
         // The strongest local maxima, by insertion into a short sorted list.
         let mut peaks = [(0.0_f32, 0_usize); MAX_PARTIALS];
         let mut found = 0;
+        // The side of a strong partial has peaks too. Among many they are told apart later.
+        let far = if is_dense { 0.1 } else { 1.0 };
         for (i, p) in self.power.array_windows::<5>().enumerate() {
-            let is_peak = p[2] > p[1] && p[2] >= p[3] && p[2] > p[0] && p[2] > p[4];
+            let is_peak = p[2] > p[1] && p[2] >= p[3] && p[2] > far * p[0] && p[2] > far * p[4];
             if !is_peak || (found == count && p[2] <= peaks[count - 1].0) {
                 continue;
             }
@@ -284,12 +384,42 @@ impl Tracker {
             amp: Lanes::ZERO,
             ..self.now
         };
+        self.stray = Lanes::splat(1.0);
         let mut fresh = [[0.0; 3]; MAX_PARTIALS];
         let mut unmatched = 0;
         let audible = (FLOOR * SIZE as f32 / 4.0).powi(2);
-        for &(_, bin) in peaks[..found].iter().take_while(|p| p.0 >= audible) {
-            let partial = self.measure(bin, sr, count > N);
-            if let Some(lane) = self.nearest(partial[0], &taken) {
+        let found = peaks[..found].partition_point(|p| p.0 >= audible);
+        let dense = if is_dense {
+            self.resolve(&peaks[..found], sr)
+        } else {
+            [[0.0; 3]; MAX_PARTIALS]
+        };
+        for (i, &(_, bin)) in peaks[..found].iter().enumerate() {
+            let mut partial = if is_dense {
+                dense[i]
+            } else {
+                self.measure(bin, sr)
+            };
+            if partial[1] == 0.0 {
+                continue;
+            }
+            let lane = self.nearest(partial[0], &taken);
+            if is_dense {
+                if let Some(lane) = lane {
+                    // One frame cannot tell noise from an attack, a decay or a close neighbour:
+                    // all of them bend the lobe. Two can, because only noise wanders.
+                    let bins = (partial[0] - self.now.hz[lane]).abs() * SIZE as f32 / sr;
+                    self.stray[lane] = ((bins - 0.1) / 0.4).clamp(0.0, 1.0);
+                    // What does not fit a steady tone belongs to something else.
+                    partial[1] *= (1.0 - partial[2] * (1.0 - self.stray[lane])).sqrt();
+                    partial[2] *= self.stray[lane];
+                }
+                // The fit passes some of any noise for a tone.
+                partial[2] = (partial[2] * 2.0).min(1.0);
+                // An oscillator with noise `b` has 1 + b times the power of a pure one.
+                partial[1] /= (1.0 + partial[2]).sqrt();
+            }
+            if let Some(lane) = lane {
                 taken[lane] = true;
                 next.put(lane, partial);
             } else {
@@ -407,6 +537,13 @@ impl Analysis {
         }
         self.leaving = self.heading;
         self.heading = self.waiting;
+        // By now it is known whether a partial that was new a frame ago is a tone. Without this
+        // every attack would begin with a burst of noise.
+        for p in 0..MAX_PARTIALS {
+            if !self.was_held[p] {
+                self.heading.noise[p] *= self.main.stray[p];
+            }
+        }
         // Partials pair up in order of pitch: the lowest of one turns into the lowest of the
         // other. One without a partner fades where it is.
         let (mine, other) = (&self.main, &self.side);
@@ -1287,6 +1424,58 @@ mod tests {
         let whole = rms(&free[12_000..24_000]);
         assert!(rms(&free[42_000..]) < 1e-3 * whole);
         assert!((rms(&held[42_000..]) / whole - 1.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn close_partials_are_all_found() {
+        // Three bins apart, and each weaker than the one below.
+        let input: Vec<Stereo> = (0..48_000)
+            .map(|i| {
+                let v: f64 = (1..=12)
+                    .map(|h| {
+                        let h = f64::from(h);
+                        (std::f64::consts::TAU * 70.0 * h * f64::from(i) / 48e3).sin() / h
+                    })
+                    .sum();
+                [v as f32 * 0.2; 2]
+            })
+            .collect();
+        let out = with(&[], &input);
+        for h in 1..=12_u32 {
+            let hz = 70.0 * f64::from(h);
+            let share = std::f64::consts::SQRT_2 * tone(&out[24_000..], hz, 48e3)
+                / tone(&left(&input)[24_000..], hz, 48e3);
+            assert!((0.8..1.25).contains(&share), "harmonic {h}: {share}");
+        }
+    }
+
+    #[test]
+    fn a_struck_note_has_no_hiss() {
+        // It starts at once and decays, which in one frame looks like noise.
+        let input: Vec<Stereo> = (0..48_000)
+            .map(|i| {
+                let t = (f64::from(i) - 20_000.0).max(0.0) / 48e3;
+                let v = (std::f64::consts::TAU * 440.0 * t).sin() * (-4.0 * t).exp();
+                [v as f32 * 0.3; 2]
+            })
+            .collect();
+        let mut l = Loris::new(SR);
+        let mut most = 0.0_f32;
+        let cx = Context {
+            spectral: true,
+            ..context(SR)
+        };
+        let f = shared(1, 64);
+        l.reset();
+        for x in input.chunks(SUB_BLOCK) {
+            l.control(&f, &cx);
+            l.process(x, x, &mut vec![[0.0; 2]; x.len()]);
+            let p = l.analysis.heading;
+            for i in 0..MAX_PARTIALS {
+                most = most.max(p.amp[i] * p.noise[i].sqrt());
+            }
+        }
+        assert!(most < 0.003, "hiss at {most}");
     }
 
     #[test]
