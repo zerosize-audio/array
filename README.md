@@ -8,7 +8,7 @@ Array is an audio effect that puts up to 16 cursors on a pad and gives each one 
 
 It is a CLAP and VST3 plugin for macOS, Windows and Linux, and an Audio Unit on macOS.
 
-**It is young.** This is version 0.1.3. Expect rough edges, and please [report](https://github.com/zerosize-audio/array/issues) what you find.
+**It is young.** This is version 0.1.4. Expect rough edges, and please [report](https://github.com/zerosize-audio/array/issues) what you find.
 
 **[User guide](https://zerosize-audio.github.io/array/)** · [Engines](#engines) · [Install](#install) · [Using it](#using-it) · [XMOD](#xmod-modulation-between-plugins) · [Expressions](#expressions) · [Sound demos](#sound-demos) · [Building](#building) · [Contributing](#contributing) · [License](#license-and-credits)
 
