@@ -262,8 +262,6 @@ pub struct Patch {
     /// The scale the pad snaps to, by its name, and its root (0 is C).
     pub scale: String,
     pub root: u8,
-    /// The editor's size, 1 being its design size.
-    pub zoom: f32,
     /// Whether the space station is behind the pages.
     pub has_station: bool,
     /// Whether the editor is light instead of dark.
@@ -284,7 +282,6 @@ impl Default for Patch {
             locks: [0; SLOTS],
             scale: String::new(),
             root: 0,
-            zoom: 1.0,
             has_station: true,
             is_light: false,
         }
@@ -297,11 +294,6 @@ impl Patch {
         self.mods.sanitize();
         self.grid.iter_mut().flatten().for_each(|s| s.sanitize());
         self.root %= 12;
-        self.zoom = if self.zoom.is_finite() {
-            self.zoom.clamp(0.6, 2.5)
-        } else {
-            1.0
-        };
     }
 
     /// The form the audio thread uses.

@@ -440,7 +440,7 @@ pub(super) fn inventory() -> Vec<String> {
     for key in keys(serde_json::to_value(Patch::default()).unwrap_or_default()) {
         match key.as_str() {
             // How the editor is used, of which nothing can be heard. The modulators follow below.
-            "mods" | "version" | "name" | "locks" | "scale" | "root" | "zoom" | "has_station"
+            "mods" | "version" | "name" | "locks" | "scale" | "root" | "has_station"
             | "is_light" => {}
             "banks" => {
                 all.extend(["patch.cursors", "patch.freeze"].map(str::to_owned));
