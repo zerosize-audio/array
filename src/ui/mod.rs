@@ -74,8 +74,6 @@ pub static FRAMES: AtomicU32 = AtomicU32::new(0);
 const FRAME: Duration = Duration::from_millis(16);
 /// How much of the station the pages cover, of 255.
 const VEIL: u8 = 120;
-/// The bands of the header and the tabs: this much of the ink over the ground.
-const BAND: f32 = 0.045;
 /// How long a message stays.
 const NOTE_SECONDS: f64 = 2.5;
 /// A recall that the audio thread has not confirmed by then never will be: it is not running.
@@ -280,10 +278,6 @@ impl View {
             let veil = control::tint(cx.skin.ground, VEIL);
             ui.painter().rect_filled(body, 0.0, veil);
         }
-        for band in [top, bar] {
-            ui.painter().rect_filled(band, 0.0, cx.skin.mix(BAND));
-        }
-        control::rule(ui, &cx, top.x_range(), top.bottom() - 0.5);
         header(&mut child(ui, top), &cx, st);
         let page = at(24.0, 76.0, 1232.0, 762.0);
         st.traces.push(&cx);
@@ -538,12 +532,11 @@ impl NiceEguiApp for App {
                     self.size.asked(now);
                 }
                 if let Some(scale) = grip.settled {
-                    self.size.choose(scale);
+                    self.size.choose(now, scale);
                 } else if self.view.state.zoom != self.size.zoom() {
                     // SETUP changed it.
-                    self.size.choose(self.view.state.zoom);
+                    self.size.choose(now, self.view.state.zoom);
                     window::request_size(ui.ctx(), self.size.wanted());
-                    self.size.asked(now);
                 }
             });
     }
