@@ -52,6 +52,9 @@ pub const PRESETS: [Factory; 10] = [
                 room(1.0, 1.8),
                 none(),
             ])
+            .follow_side()
+            // Something that goes on and on would pile up in the strings.
+            .formula(a(Z), "= clamp(0.85 - 4 * amp, 0.2, 1)")
             .m1(a(reson::DAMP), -0.4)
             .mix(75.0)
             .done()
@@ -156,7 +159,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SIDE CLOUD",
         "Grains of the sidechain around the dry input. M1: higher.",
-        (10.4, 5.0),
+        (10.4, 3.0),
         || {
             serial([
                 grain(each(6, |i| [0.09 + 0.1 * i, 0.0, 1.0]))

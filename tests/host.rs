@@ -122,3 +122,50 @@ fn the_parameters_are_fixed() {
     play(&p, 5, None);
     assert_eq!(count(), before);
 }
+
+/// How loud the end is of a second of a saw and of `side`, 440 Hz or silence, in blocks of 480.
+fn end_of(p: &Instance, side: bool) -> f32 {
+    let wave = |hz: f32, i: usize| ((i as f32 * hz / 48_000.0).fract() - 0.5) * 0.5;
+    let mut peak = 0.0_f32;
+    for b in 0..100 {
+        let of = |hz| {
+            (b * 480..(b + 1) * 480)
+                .map(move |i| wave(hz, i))
+                .collect::<Vec<_>>()
+        };
+        let mut main = [of(220.0), of(220.0)];
+        let other = if side { of(440.0) } else { vec![0.0; 480] };
+        p.process(&mut main, &mut [other.clone(), other], None);
+        if b >= 90 {
+            peak = main.iter().flatten().fold(peak, |m, v| m.max(v.abs()));
+        }
+    }
+    peak
+}
+
+#[test]
+fn the_input_stands_in_for_a_sidechain_that_never_plays() {
+    clap::alone();
+    let p = Instance::new(FX, 48_000.0);
+    let mut state: serde_json::Value = serde_json::from_slice(&p.save()[8..]).expect("JSON");
+    // The first slot takes the sidechain and passes it on; the others are off.
+    for (id, value) in [("source_1", "side"), ("engine_1", "chisel")] {
+        state["params"][id] = serde_json::json!({ "string": value });
+    }
+    for id in ["on_2", "on_3"] {
+        state["params"][id]["bool"] = false.into();
+    }
+    state["params"]["mix"]["f32"] = 1.0.into();
+    let text = state.to_string();
+    let mut bytes = (text.len() as u64).to_le_bytes().to_vec();
+    bytes.extend(text.bytes());
+    p.load(&bytes);
+    let unconnected = end_of(&p, false);
+    assert!(unconnected > 0.02, "silent: {unconnected}");
+    let plays = end_of(&p, true);
+    assert!(plays > 0.02, "silent: {plays}");
+    // Now that it has played, its pauses are silence.
+    end_of(&p, false);
+    let pauses = end_of(&p, false);
+    assert!(pauses < 1e-3, "the input is heard: {pauses}");
+}

@@ -85,6 +85,9 @@ pub struct Array<K> {
     kind: PhantomData<K>,
 }
 
+/// -100 dB: a sidechain that stays below it has nothing on it.
+const SILENT: f32 = 1e-5;
+
 /// The host's input on its way to the processor. It waits for those that modulate us, or passes
 /// straight through if nobody does.
 struct Late {
@@ -94,6 +97,9 @@ struct Late {
     events: Later<Event>,
     main: LateInput,
     side: LateInput,
+    /// Whether the sidechain ever made a sound. Hosts send silence where nothing is connected, and
+    /// until then it counts as that. A pause later on is part of the sound.
+    side_heard: bool,
     /// The notes that begin with a chunk.
     notes: Vec<Note>,
 }
@@ -106,6 +112,7 @@ impl Late {
             events: Later::new(EVENTS),
             main: LateInput::new(),
             side: LateInput::new(),
+            side_heard: false,
             notes: Vec::with_capacity(CHORD),
         }
     }
@@ -114,6 +121,12 @@ impl Late {
         self.events.clear();
         self.main.clear();
         self.side.clear();
+    }
+
+    /// Whether anything seems to be connected to the sidechain, which goes on with `side`.
+    fn has_side(&mut self, side: &[[f32; 2]]) -> bool {
+        self.side_heard |= side.iter().flatten().any(|v| v.abs() > SILENT);
+        self.side_heard
     }
 
     /// Give `event` to `rack`, and note it if it is a key.
@@ -358,7 +371,7 @@ impl<K: Kind> Plugin for Array<K> {
                 for (i, x) in (at..end).zip(&mut chunk) {
                     *x = late.side.next([l[i], r[i]], wait);
                 }
-                Some(chunk)
+                late.has_side(&chunk).then_some(chunk)
             });
             let out = [&mut left[at..end], &mut right[at..end]];
             if let Some(engine) = &mut wiring.engine {

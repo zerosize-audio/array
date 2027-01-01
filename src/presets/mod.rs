@@ -182,7 +182,7 @@ mod tests {
     }
 
     /// What `p` makes of it without the dry signal and without limiters, while a note is held.
-    fn wet(p: &Preset, macro_1: f32, x: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    fn wet(p: &Preset, macro_1: f32, x: &[[f32; 2]], side: Option<&[[f32; 2]]>) -> Vec<[f32; 2]> {
         let patch = Patch {
             mods: p.mods.clone(),
             ..Patch::default()
@@ -205,8 +205,7 @@ mod tests {
         let (note, velocity) = (57, 0.8);
         engine.event(Event::NoteOn { note, velocity }, None);
         let mut out = vec![[0.0; 2]; x.len()];
-        let side = noise(x.len(), 5);
-        engine.process(&live, &patch.compile(), x, Some(&side), &mut out);
+        engine.process(&live, &patch.compile(), x, side, &mut out);
         out
     }
 
@@ -217,7 +216,14 @@ mod tests {
     /// Everything that can go wrong with the level of `factory`.
     fn check(factory: &Factory, x: &[[f32; 2]], is_original: bool) {
         let (name, p) = (factory.name, factory.make());
-        let out = wet(&p, 0.0, x);
+        // Without a sidechain first: the main input stands in for it.
+        let alone = peak(wet(&p, 0.0, x, None).into_iter().flatten());
+        assert!(
+            alone > 0.02,
+            "{name} is silent without a sidechain: {alone}"
+        );
+        let side = noise(x.len(), 5);
+        let out = wet(&p, 0.0, x, Some(&side));
         let loudest = peak(out.iter().copied().flatten());
         assert!(loudest > 0.02, "{name} is silent: {loudest}");
         // The limiter begins at 0.7, and has to take no more than the very last of it.
@@ -225,7 +231,7 @@ mod tests {
         if is_original {
             return;
         }
-        let other = wet(&p, 1.0, x);
+        let other = wet(&p, 1.0, x, Some(&side));
         let apart = out
             .iter()
             .zip(&other)

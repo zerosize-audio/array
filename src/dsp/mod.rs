@@ -573,9 +573,10 @@ impl Processor {
             mix_in(side.get_or_insert(silence), &more[at..at + n]);
         }
         let main = &main[..n];
+        let heard = side.unwrap_or(silence);
         for i in 0..n {
             self.rings.main.push(main[i]);
-            self.rings.side.push(side.as_ref().unwrap_or(&silence)[i]);
+            self.rings.side.push(heard[i]);
         }
         let side = side.as_ref().map_or(main, |s| &s[..n]);
         let mut replay = silence;
@@ -638,7 +639,7 @@ impl Processor {
                 (dry[c] + (wet - dry[c]) * mix) * gain
             });
             self.rings.resample.push(out[i]);
-            for (l, x) in self.levels.iter_mut().zip([main[i], side[i], out[i]]) {
+            for (l, x) in self.levels.iter_mut().zip([main[i], heard[i], out[i]]) {
                 *l = l.max(x[0].abs()).max(x[1].abs());
             }
         }
