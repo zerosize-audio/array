@@ -1,36 +1,51 @@
-//! LORIS: sixteen bandwidth-enhanced oscillators (Fitz and Haken).
+//! LORIS: bandwidth-enhanced oscillators (Fitz and Haken).
 //!
 //! Each is a carrier whose amplitude is modulated by low-passed noise, which spreads a partial
-//! into a band of noise around its pitch. GEN tunes them with the cursors and lets the input
-//! drive their levels, without latency. MORPH takes pitch, level and noise of the sixteen
-//! strongest partials from the input and the side input, and moves between the two.
+//! into a band of noise around its pitch. GEN tunes sixteen of them with the cursors and lets
+//! the input drive their levels, without latency. MORPH takes pitch, level and noise of up to
+//! [`MAX_PARTIALS`] partials from the input and the side input, and moves between the two. Its
+//! cursors share the partials, which are dealt out to them in turn.
+//!
+//! The oscillators run in banks of sixteen. Where the processor has AVX2, the same code runs in
+//! a second build that computes eight of them at once, with the same result to the last bit.
 
 use realfft::num_complex::Complex32;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 use super::{Context, Frame, Process, Stereo};
-use crate::dsp::cursor::{Lanes, MAX_CURSORS, Rng, SUB_BLOCK, SimdLanes};
+use crate::dsp::cursor::{Lanes, MAX_CURSORS, Rng, SUB_BLOCK, SimdLanes, stereo_gains};
 use crate::dsp::filter::{Glide, Ramp, Svf, floor, one_pole, sin_turns, svf_g};
 use crate::dsp::spec::{Engine, knob::loris as k};
 use crate::dsp::stft::{BINS, Fft, HOP, History, SIZE, hann};
 
 const N: usize = MAX_CURSORS;
 const E: Engine = Engine::Loris;
+/// What MORPH can follow at once.
+const MAX_PARTIALS: usize = 128;
+/// Oscillators that the widest vector unit in use computes at once.
+const WIDE: usize = 8;
+const BANKS: usize = MAX_PARTIALS / N;
+/// The steps of PARTIALS. With the first, every cursor has one partial of its own.
+const COUNTS: [usize; 4] = [N, 32, 64, MAX_PARTIALS];
 /// Bandwidth of the modulating noise.
 const NOISE_HZ: f32 = 500.0;
+/// The same for a pure partial among many, where a wide band would fill the gaps between them.
+const NARROW_HZ: f32 = 60.0;
 /// Brings typical band levels up to a gain near 1.
 const FOLLOW_MAKEUP: f32 = 4.0;
 /// Partials quieter than this are not tracked.
 const FLOOR: f32 = 1e-4;
-/// How far (in semitones) a partial may move between two frames and still be the same one.
-const SAME_PARTIAL: f32 = 1.5;
+/// Oscillators quieter than this rest.
+const SILENCE: f32 = 1e-7;
+/// How far a partial may move between two frames and still be the same one: 1.5 semitones.
+const SAME_PARTIAL: f32 = 1.090_508;
 
 /// Partials of one frame, one per lane.
 #[derive(Clone, Copy, Debug)]
 struct Partials {
-    hz: SimdLanes,
-    amp: SimdLanes,
-    noise: SimdLanes,
+    hz: Lanes<MAX_PARTIALS>,
+    amp: Lanes<MAX_PARTIALS>,
+    noise: Lanes<MAX_PARTIALS>,
 }
 
 impl Default for Partials {
@@ -43,6 +58,15 @@ impl Default for Partials {
     }
 }
 
+/// Pitch, amplitude and noise of one partial.
+type Partial = [f32; 3];
+
+impl Partials {
+    fn put(&mut self, lane: usize, [hz, amp, noise]: Partial) {
+        (self.hz[lane], self.amp[lane], self.noise[lane]) = (hz, amp, noise);
+    }
+}
+
 /// Finds the strongest partials of a stream and keeps each on its lane while it lasts.
 struct Tracker {
     history: History,
@@ -52,6 +76,9 @@ struct Tracker {
     derived: Vec<Complex32>,
     power: Vec<f32>,
     now: Partials,
+    /// The lanes that sound, from the lowest to the highest partial, then the silent ones.
+    order: [usize; MAX_PARTIALS],
+    sounding: usize,
 }
 
 impl Tracker {
@@ -62,100 +89,158 @@ impl Tracker {
             derived: vec![Complex32::default(); BINS],
             power: vec![0.0; BINS],
             now: Partials::default(),
+            order: std::array::from_fn(|i| i),
+            sounding: 0,
         }
     }
 
     fn reset(&mut self) {
         self.history.reset();
         self.now = Partials::default();
+        self.sort();
     }
 
-    fn analyse(&mut self, fft: &mut Fft, window: &[f32], derivative: &[f32], sr: f32) {
+    fn sort(&mut self) {
+        let now = &self.now;
+        let key = |i: &usize| {
+            if now.amp[*i] > 0.0 {
+                now.hz[*i]
+            } else {
+                f32::MAX
+            }
+        };
+        self.order = std::array::from_fn(|i| i);
+        // The lane settles ties, so that silent ones stay in order.
+        self.order
+            .sort_unstable_by(|a, b| key(a).total_cmp(&key(b)).then(a.cmp(b)));
+        self.sounding = now.amp.0.iter().filter(|a| **a > 0.0).count();
+    }
+
+    /// The lane of the last frame's partial that is nearest to `hz`, if it is near enough to be
+    /// the same one and not `taken`.
+    fn nearest(&self, hz: f32, taken: &[bool; MAX_PARTIALS]) -> Option<usize> {
+        let sounding = &self.order[..self.sounding];
+        let (below, above) = sounding.split_at(sounding.partition_point(|&i| self.now.hz[i] < hz));
+        let free = |i: &&usize| !taken[**i];
+        let down = below
+            .iter()
+            .rev()
+            .find(free)
+            .map(|&i| (i, hz / self.now.hz[i]));
+        let up = above.iter().find(free).map(|&i| (i, self.now.hz[i] / hz));
+        down.into_iter()
+            .chain(up)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|(_, ratio)| *ratio < SAME_PARTIAL)
+            .map(|(i, _)| i)
+    }
+
+    /// The partial that peaks in `bin`. In a dense set its neighbours may be close.
+    fn measure(&self, bin: usize, sr: f32, is_dense: bool) -> Partial {
+        // A Hann window halves the amplitude of a sine, a real transform splits it again.
+        const SCALE: f32 = 4.0 / SIZE as f32;
+        let power = self.power[bin];
+        let offset = -(self.derived[bin] * self.spectrum[bin].conj()).im / power;
+        let offset = offset.clamp(-1.0, 1.0);
+        let hz = (bin as f32 + offset) * sr / SIZE as f32;
+        let sum = |r: usize| -> f32 {
+            self.power[bin.saturating_sub(r)..=(bin + r).min(BINS - 1)]
+                .iter()
+                .sum()
+        };
+        // The main lobe spans two bins on either side.
+        let lobe = sum(2);
+        if is_dense {
+            let (shape, noise) = self.fit(bin, offset, lobe);
+            // An oscillator with noise `b` has 1 + b times the power of a pure one.
+            let amp = (lobe / shape / (1.0 + noise)).sqrt() * SCALE;
+            return [hz, amp, noise];
+        }
+        let around = sum(6);
+        [
+            hz,
+            // Scalloping: a partial between two bins peaks lower than its amplitude.
+            power.sqrt() * SCALE * (lobe / power / 1.5).sqrt(),
+            ((around - lobe) / around * 2.0).clamp(0.0, 1.0),
+        ]
+    }
+
+    /// Lay a steady sine over a lobe: the power of its shape, and how much of the lobe's power
+    /// it leaves unexplained, 0..=1.
+    fn fit(&self, bin: usize, offset: f32, lobe: f32) -> (f32, f32) {
+        let (mut dot, mut shape) = (Complex32::default(), 0.0);
+        for (k, v) in self.spectrum[bin - 2..=bin + 2].iter().enumerate() {
+            // The transform of a Hann window, whose sign alternates from bin to bin.
+            let u = k as f32 - 2.0 - offset;
+            let w = if u.abs() < 1e-3 {
+                1.0
+            } else if (u.abs() - 1.0).abs() < 1e-3 {
+                0.5
+            } else {
+                (PI * u).sin() / (PI * u * (1.0 - u * u))
+            };
+            dot += v * if k % 2 == 0 { w } else { -w };
+            shape += w * w;
+        }
+        let rest = 1.0 - dot.norm_sqr() / (shape * lobe);
+        (shape, rest.clamp(0.0, 1.0))
+    }
+
+    /// Follow up to `count` partials.
+    fn analyse(
+        &mut self,
+        fft: &mut Fft,
+        window: &[f32],
+        derivative: &[f32],
+        sr: f32,
+        count: usize,
+    ) {
         fft.forward(self.history.iter(), window, &mut self.spectrum);
         fft.forward(self.history.iter(), derivative, &mut self.derived);
         for (p, v) in self.power.iter_mut().zip(&self.spectrum) {
             *p = v.norm_sqr();
         }
         // The strongest local maxima, by insertion into a short sorted list.
-        let mut peaks = [(0.0_f32, 0_usize); N];
+        let mut peaks = [(0.0_f32, 0_usize); MAX_PARTIALS];
         let mut found = 0;
-        for bin in 2..BINS - 2 {
-            let p = self.power[bin];
-            let is_peak = p > self.power[bin - 1]
-                && p >= self.power[bin + 1]
-                && p > self.power[bin - 2]
-                && p > self.power[bin + 2];
-            if !is_peak || (found == N && p <= peaks[N - 1].0) {
+        for (i, p) in self.power.array_windows::<5>().enumerate() {
+            let is_peak = p[2] > p[1] && p[2] >= p[3] && p[2] > p[0] && p[2] > p[4];
+            if !is_peak || (found == count && p[2] <= peaks[count - 1].0) {
                 continue;
             }
-            let at = peaks[..found].partition_point(|q| q.0 > p);
-            found = (found + 1).min(N);
+            let at = peaks[..found].partition_point(|q| q.0 > p[2]);
+            found = (found + 1).min(count);
             peaks[at..found].rotate_right(1);
-            peaks[at] = (p, bin);
+            peaks[at] = (p[2], i + 2);
         }
 
-        let mut taken = [false; N];
+        let mut taken = [false; MAX_PARTIALS];
+        // A lane beyond the count ends here.
+        taken[count..].fill(true);
         let mut next = Partials {
             amp: Lanes::ZERO,
             ..self.now
         };
-        let mut fresh = [(0.0, 0.0, 0.0); N];
+        let mut fresh = [[0.0; 3]; MAX_PARTIALS];
         let mut unmatched = 0;
-        for &(power, bin) in &peaks[..found] {
-            // A Hann window halves the amplitude of a sine, a real transform splits it again.
-            let amp = power.sqrt() * 4.0 / SIZE as f32;
-            if amp < FLOOR {
-                continue;
-            }
-            let offset = -(self.derived[bin] * self.spectrum[bin].conj()).im / power;
-            let hz = (bin as f32 + offset.clamp(-1.0, 1.0)) * sr / SIZE as f32;
-            // The main lobe spans two bins on either side; what lies around it is noise.
-            let sum = |r: usize| -> f32 {
-                self.power[bin.saturating_sub(r)..=(bin + r).min(BINS - 1)]
-                    .iter()
-                    .sum()
-            };
-            let (lobe, around) = (sum(2), sum(6));
-            let noise = ((around - lobe) / around * 2.0).clamp(0.0, 1.0);
-            // Scalloping: a partial between two bins peaks lower than its amplitude.
-            let amp = amp * (lobe / power / 1.5).sqrt();
-            let nearest = (0..N)
-                .filter(|&i| !taken[i] && self.now.amp[i] > 0.0)
-                .map(|i| (i, 12.0 * (hz / self.now.hz[i]).log2().abs()))
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            match nearest {
-                Some((i, distance)) if distance < SAME_PARTIAL => {
-                    taken[i] = true;
-                    (next.hz[i], next.amp[i], next.noise[i]) = (hz, amp, noise);
-                }
-                _ => {
-                    fresh[unmatched] = (hz, amp, noise);
-                    unmatched += 1;
-                }
+        let audible = (FLOOR * SIZE as f32 / 4.0).powi(2);
+        for &(_, bin) in peaks[..found].iter().take_while(|p| p.0 >= audible) {
+            let partial = self.measure(bin, sr, count > N);
+            if let Some(lane) = self.nearest(partial[0], &taken) {
+                taken[lane] = true;
+                next.put(lane, partial);
+            } else {
+                fresh[unmatched] = partial;
+                unmatched += 1;
             }
         }
         // New partials take lanes that are silent; a lane still fading out waits a frame.
-        for &(hz, amp, noise) in &fresh[..unmatched] {
-            if let Some(i) = (0..N).find(|&i| !taken[i] && self.now.amp[i] == 0.0) {
-                taken[i] = true;
-                (next.hz[i], next.amp[i], next.noise[i]) = (hz, amp, noise);
-            }
+        let silent = (0..count).filter(|&i| !taken[i] && self.now.amp[i] == 0.0);
+        for (partial, lane) in fresh[..unmatched].iter().zip(silent) {
+            next.put(lane, *partial);
         }
         self.now = next;
-    }
-
-    /// Lanes from the lowest to the highest partial, silent ones last.
-    fn by_pitch(&self) -> [usize; N] {
-        let mut order: [usize; N] = std::array::from_fn(|i| i);
-        let key = |i: usize| {
-            if self.now.amp[i] > 0.0 {
-                self.now.hz[i]
-            } else {
-                f32::MAX
-            }
-        };
-        order.sort_unstable_by(|a, b| key(*a).total_cmp(&key(*b)));
-        order
+        self.sort();
     }
 }
 
@@ -174,21 +259,215 @@ struct Analysis {
     leaving: Partials,
 }
 
-pub struct Loris {
-    sr: f32,
+impl Analysis {
+    fn new() -> Self {
+        Self {
+            fft: Fft::new(SIZE),
+            window: hann(SIZE),
+            derivative: (0..SIZE)
+                .map(|i| 0.5 * (TAU * i as f32 / SIZE as f32).sin())
+                .collect(),
+            main: Tracker::new(),
+            side: Tracker::new(),
+            fill: 0,
+            waiting: Partials::default(),
+            heading: Partials::default(),
+            leaving: Partials::default(),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.main.reset();
+        self.side.reset();
+        self.fill = 0;
+        (self.waiting, self.heading, self.leaving) = Default::default();
+    }
+
+    /// A frame is complete: find its partials, and head for those of the frame before.
+    fn hop(&mut self, morph: f32, sr: f32, count: usize) {
+        for tracker in [&mut self.main, &mut self.side] {
+            tracker.analyse(&mut self.fft, &self.window, &self.derivative, sr, count);
+        }
+        self.leaving = self.heading;
+        self.heading = self.waiting;
+        // Partials pair up in order of pitch: the lowest of one turns into the lowest of the
+        // other. One without a partner fades where it is.
+        let (mine, other) = (&self.main, &self.side);
+        for (&m, &s) in mine.order.iter().zip(&other.order) {
+            let (am, asd) = (mine.now.amp[m], other.now.amp[s]);
+            let (hm, hs) = (mine.now.hz[m], other.now.hz[s]);
+            let hz = match (am > 0.0, asd > 0.0) {
+                (true, true) => hm * (hs / hm).powf(morph),
+                (false, true) => hs,
+                _ => hm,
+            };
+            let mix = |a: f32, b: f32| a + (b - a) * morph;
+            let noise = mix(mine.now.noise[m], other.now.noise[s]);
+            self.waiting.put(m, [hz, mix(am, asd), noise]);
+        }
+    }
+}
+
+/// SHAPE: sine to triangle over the first half, triangle to pulse over the second.
+#[derive(Clone, Copy)]
+struct Shape {
+    to_triangle: f32,
+    to_pulse: f32,
+}
+
+impl Shape {
+    #[inline(always)]
+    fn new(shape: f32) -> Self {
+        Self {
+            to_triangle: (shape * 2.0).min(1.0),
+            to_pulse: (shape * 2.0 - 1.0).max(0.0),
+        }
+    }
+}
+
+/// Sixteen oscillators.
+#[derive(Clone, Copy, Default)]
+struct Bank {
     phase: SimdLanes,
     /// Cycles per sample.
     speed: Ramp<N>,
     amp: Ramp<N>,
     tone: Ramp<N>,
     hiss: Ramp<N>,
+    /// Left and right.
+    pan: [SimdLanes; 2],
+    /// A noise generator for each.
+    seeds: [u32; N],
+    noise_coef: SimdLanes,
+    noise_scale: SimdLanes,
+    noise_low: [SimdLanes; 2],
+    /// The loudest each was in this sub-block.
+    peak: SimdLanes,
+}
+
+impl Bank {
+    fn reset(&mut self, bank: usize) {
+        for i in 0..N {
+            let partial = bank * N + i;
+            // Spread phases keep a stack of partials from starting with one tall peak.
+            self.phase[i] = (partial as f32 * 0.618_034).fract();
+            self.seeds[i] = Rng::new(0x10_215 + partial as u32).next_u32();
+        }
+        self.noise_low = [Lanes::ZERO; 2];
+        self.peak = Lanes::ZERO;
+    }
+
+    /// The bandwidth of each oscillator's noise: two equal one-pole low-passes, and what brings
+    /// their output back to a variance of 1.
+    #[inline(always)]
+    fn widen(&mut self, sr: f32, hz: impl Fn(usize) -> f32) {
+        for i in 0..N {
+            let a = 1.0 - (-TAU * hz(i) / sr).exp();
+            // Of the output for white noise in -1..1.
+            let variance = a * (1.0 + (1.0 - a) * (1.0 - a)) / (3.0 * (2.0 - a).powi(3));
+            self.noise_coef[i] = a;
+            self.noise_scale[i] = variance.sqrt().recip();
+        }
+    }
+
+    fn aim(&mut self, hz: &SimdLanes, amp: &SimdLanes, noise: &SimdLanes, sr: f32, jump: bool) {
+        let (mut speed, mut level) = (Lanes::ZERO, Lanes::ZERO);
+        let (mut tone, mut hiss) = (Lanes::ZERO, Lanes::ZERO);
+        for i in 0..N {
+            let turns = hz[i] / sr;
+            level[i] = if turns > 0.45 { 0.0 } else { amp[i] };
+            speed[i] = turns.min(0.45);
+            let beta = noise[i].clamp(0.0, 1.0);
+            tone[i] = (1.0 - beta).sqrt();
+            hiss[i] = (2.0 * beta).sqrt();
+        }
+        self.speed.aim(&speed, jump);
+        self.amp.aim(&level, jump);
+        self.tone.aim(&tone, jump);
+        self.hiss.aim(&hiss, jump);
+    }
+
+    /// Whether anything can be heard of it in the sub-block to come.
+    fn sounds(&self) -> bool {
+        let ends = self.amp.end();
+        let loud = |v: &Lanes<N>| v.0.iter().any(|a| a.abs() > SILENCE);
+        loud(&self.amp.now) || loud(&ends)
+    }
+
+    /// Add one sub-block to `mix`, with `level` on top of each oscillator's own.
+    #[inline(always)]
+    fn play(&mut self, level: &[SimdLanes], shape: &[Shape], mix: &mut [[SimdLanes; 2]]) {
+        // Half a bank at a time: what it remembers then stays in registers from one sample to
+        // the next.
+        for half in 0..N / WIDE {
+            let at = half * WIDE;
+            let take =
+                |lanes: &SimdLanes| -> [f32; WIDE] { std::array::from_fn(|i| lanes[at + i]) };
+            let [mut speed, mut amp, mut tone, mut hiss] =
+                [&self.speed, &self.amp, &self.tone, &self.hiss].map(|r| take(&r.now));
+            let [d_speed, d_amp, d_tone, d_hiss] =
+                [&self.speed, &self.amp, &self.tone, &self.hiss].map(|r| take(r.step()));
+            let (coef, scale) = (take(&self.noise_coef), take(&self.noise_scale));
+            let pan = self.pan.each_ref().map(take);
+            let mut low = self.noise_low.each_ref().map(take);
+            let mut phase = take(&self.phase);
+            let mut seeds: [u32; WIDE] = std::array::from_fn(|i| self.seeds[at + i]);
+            let mut peak = [0.0_f32; WIDE];
+            for ((level, shape), mix) in level.iter().zip(shape).zip(&mut *mix) {
+                for i in 0..WIDE {
+                    speed[i] += d_speed[i];
+                    amp[i] += d_amp[i];
+                    tone[i] += d_tone[i];
+                    hiss[i] += d_hiss[i];
+                    // White noise in -1..1, by `xorshift`, which every vector unit can do.
+                    let mut s = seeds[i];
+                    s ^= s << 13;
+                    s ^= s >> 17;
+                    s ^= s << 5;
+                    seeds[i] = s;
+                    let white = s as i32 as f32 * (1.0 / 2_147_483_648.0);
+                    low[0][i] += coef[i] * (white - low[0][i]);
+                    low[1][i] += coef[i] * (low[0][i] - low[1][i]);
+                    let zeta = low[1][i] * scale[i];
+
+                    let p = phase[i] + speed[i];
+                    let turns = floor(p);
+                    let p = p - turns;
+                    phase[i] = p;
+                    let sine = sin_turns(p);
+                    let quarter = p + 0.25;
+                    let tri = 1.0 - 4.0 * (quarter - floor(quarter) - 0.5).abs();
+                    let mut v = sine + (tri - sine) * shape.to_triangle;
+                    // One sample per turn, whichever way the phase runs.
+                    let pulse = if turns == 0.0 { 0.0 } else { 1.0 };
+                    v += (pulse - v) * shape.to_pulse;
+                    let y = v * (tone[i] + hiss[i] * zeta) * amp[i] * level[at + i];
+                    peak[i] = peak[i].max(y.abs());
+                    mix[0][at + i] += y * pan[0][i];
+                    mix[1][at + i] += y * pan[1][i];
+                }
+            }
+            for i in 0..WIDE {
+                self.speed.now[at + i] = speed[i];
+                self.amp.now[at + i] = amp[i];
+                self.tone.now[at + i] = tone[i];
+                self.hiss.now[at + i] = hiss[i];
+                self.noise_low[0][at + i] = low[0][i];
+                self.noise_low[1][at + i] = low[1][i];
+                self.phase[at + i] = phase[i];
+                self.seeds[at + i] = seeds[i];
+                self.peak[at + i] = peak[i];
+            }
+        }
+    }
+}
+
+pub struct Loris {
+    sr: f32,
+    /// On the heap, like `analysis`: a host's thread may have little stack to build it on.
+    banks: Vec<Bank>,
     shape: Glide,
     headroom: Glide,
-    stereo: [Stereo; N],
-    noise: Rng,
-    noise_low: [SimdLanes; 2],
-    noise_coef: f32,
-    noise_scale: f32,
     filter: Svf<N>,
     filter_g: Ramp<N>,
     filter_k: Ramp<N>,
@@ -199,38 +478,21 @@ pub struct Loris {
     ring: f32,
     last_x: SimdLanes,
     levels: SimdLanes,
-    analysis: Analysis,
+    analysis: Box<Analysis>,
     morphing: bool,
     lanes: usize,
     fresh: bool,
+    has_avx2: bool,
 }
 
 impl Loris {
     #[must_use]
     pub fn new(sr: f32) -> Self {
-        let window = hann(SIZE);
-        let derivative = (0..SIZE)
-            .map(|i| 0.5 * (TAU * i as f32 / SIZE as f32).sin())
-            .collect();
-        // Two equal one-pole filters; the variance of their output for white noise in -1..1.
-        let a = 1.0 - (-TAU * NOISE_HZ / sr).exp();
-        let b = 1.0 - a;
-        let b2 = f64::from(b * b);
-        let variance = f64::from(a).powi(4) * (1.0 + b2) / (1.0 - b2).powi(3) / 3.0;
         Self {
             sr,
-            phase: Lanes::ZERO,
-            speed: Ramp::default(),
-            amp: Ramp::default(),
-            tone: Ramp::default(),
-            hiss: Ramp::default(),
+            banks: vec![Bank::default(); BANKS],
             shape: Glide::default(),
             headroom: Glide::default(),
-            stereo: [[1.0, 0.0]; N],
-            noise: Rng::new(0x10_215),
-            noise_low: [Lanes::ZERO; 2],
-            noise_coef: a,
-            noise_scale: variance.sqrt().recip() as f32,
             filter: Svf::default(),
             filter_g: Ramp::default(),
             filter_k: Ramp::default(),
@@ -241,20 +503,14 @@ impl Loris {
             ring: 0.0,
             last_x: Lanes::ZERO,
             levels: Lanes::ZERO,
-            analysis: Analysis {
-                fft: Fft::new(SIZE),
-                window,
-                derivative,
-                main: Tracker::new(),
-                side: Tracker::new(),
-                fill: 0,
-                waiting: Partials::default(),
-                heading: Partials::default(),
-                leaving: Partials::default(),
-            },
+            analysis: Box::new(Analysis::new()),
             morphing: false,
             lanes: 1,
             fresh: true,
+            #[cfg(target_arch = "x86_64")]
+            has_avx2: std::arch::is_x86_feature_detected!("avx2"),
+            #[cfg(not(target_arch = "x86_64"))]
+            has_avx2: false,
         }
     }
 
@@ -262,29 +518,10 @@ impl Loris {
         self.levels
     }
 
-    fn set(&mut self, hz: &SimdLanes, amp: &SimdLanes, noise: &SimdLanes) {
-        let (mut speed, mut tone, mut hiss) = (Lanes::ZERO, Lanes::ZERO, Lanes::ZERO);
-        let mut level = *amp;
-        for i in 0..N {
-            speed[i] = hz[i] / self.sr;
-            if speed[i] > 0.45 {
-                level[i] = 0.0;
-                speed[i] = 0.45;
-            }
-            let beta = noise[i].clamp(0.0, 1.0);
-            tone[i] = (1.0 - beta).sqrt();
-            hiss[i] = (2.0 * beta).sqrt();
-        }
-        self.speed.aim(&speed, self.fresh);
-        self.amp.aim(&level, self.fresh);
-        self.tone.aim(&tone, self.fresh);
-        self.hiss.aim(&hiss, self.fresh);
-    }
-
     fn control_gen(&mut self, f: &Frame) {
         let axes = E.axes();
         let ratio = f.knob(E, k::RATIO);
-        let (mut hz, mut amp, mut noise) = (Lanes::ZERO, Lanes::ZERO, Lanes::ZERO);
+        let (mut hz, mut amp, mut noise) = (SimdLanes::ZERO, SimdLanes::ZERO, SimdLanes::ZERO);
         let (mut g, mut q) = (Lanes::ZERO, Lanes::splat(1.0));
         let select = f.knobs[k::SELECT][0];
         for i in 0..f.lanes {
@@ -303,7 +540,12 @@ impl Loris {
             }
             self.last_x[i] = f.x[i];
         }
-        self.set(&hz, &amp, &noise);
+        let (first, rest) = self.banks.split_at_mut(1);
+        first[0].widen(self.sr, |_| NOISE_HZ);
+        first[0].aim(&hz, &amp, &noise, self.sr, self.fresh);
+        for bank in rest {
+            bank.amp.aim(&Lanes::ZERO, self.fresh);
+        }
         self.filter_g.aim(&g, self.fresh);
         self.filter_k.aim(&q, self.fresh);
         self.select.aim((select * 5.0).min(1.0), self.fresh);
@@ -313,92 +555,147 @@ impl Loris {
     }
 
     fn control_morph(&mut self, f: &Frame) {
-        let (from, to) = (self.analysis.leaving, self.analysis.heading);
+        let (from, to) = (&self.analysis.leaving, &self.analysis.heading);
         // Where the partials are at the end of this sub-block, on the way from one frame's to
         // the next one's.
         let t = ((self.analysis.fill + SUB_BLOCK) as f32 / HOP as f32).min(1.0);
-        let (mut hz, mut amp, mut noise) = (to.hz, to.amp, to.noise);
-        for i in 0..N {
-            if from.amp[i] > 0.0 {
-                hz[i] = from.hz[i] + (to.hz[i] - from.hz[i]) * t;
-                noise[i] = from.noise[i] + (to.noise[i] - from.noise[i]) * t;
-            }
-            amp[i] = from.amp[i] + (to.amp[i] - from.amp[i]) * t;
+        // What a cursor does to its partials. The middle of the pad leaves them as found.
+        let (mut ratio, mut gain) = (SimdLanes::ZERO, SimdLanes::ZERO);
+        for i in 0..f.lanes {
+            ratio[i] = ((f.x[i] - 0.5) * 4.0).exp2();
+            gain[i] = 10.0_f32.powf((f.y[i] - 0.5) * 2.4) * f.gain(E, i);
         }
-        for i in 0..N {
-            if i < f.lanes {
-                // The middle of the pad leaves a partial as it was found.
-                hz[i] *= ((f.x[i] - 0.5) * 4.0).exp2();
-                amp[i] *= 10.0_f32.powf((f.y[i] - 0.5) * 2.4) * f.gain(E, i);
-            } else {
-                amp[i] = 0.0;
+        let is_shared = f.step(E, k::PARTIALS) > 0;
+        for (b, bank) in self.banks.iter_mut().enumerate() {
+            let range = b * N..(b + 1) * N;
+            let is_silent = |p: &Partials| p.amp.0[range.clone()].iter().all(|a| *a == 0.0);
+            if is_silent(from) && is_silent(to) {
+                bank.amp.aim(&Lanes::ZERO, self.fresh);
+                continue;
             }
+            let (mut hz, mut amp, mut noise) = (SimdLanes::ZERO, SimdLanes::ZERO, SimdLanes::ZERO);
+            for (i, p) in range.enumerate() {
+                let mix = |a: f32, b: f32| a + (b - a) * t;
+                // A new partial starts at its own pitch.
+                let is_new = from.amp[p] == 0.0;
+                let pick = |a: f32, b: f32| if is_new { b } else { mix(a, b) };
+                hz[i] = pick(from.hz[p], to.hz[p]);
+                noise[i] = pick(from.noise[p], to.noise[p]);
+                amp[i] = mix(from.amp[p], to.amp[p]);
+                let cursor = if is_shared { p % f.lanes } else { p };
+                if cursor < f.lanes {
+                    hz[i] *= ratio[cursor];
+                    amp[i] *= gain[cursor];
+                    let pan = stereo_gains(p, f.spread[cursor]);
+                    (bank.pan[0][i], bank.pan[1][i]) = pan.into();
+                } else {
+                    amp[i] = 0.0;
+                }
+            }
+            bank.widen(self.sr, |i| {
+                if is_shared {
+                    NARROW_HZ + (NOISE_HZ - NARROW_HZ) * noise[i] * noise[i]
+                } else {
+                    NOISE_HZ
+                }
+            });
+            bank.aim(&hz, &amp, &noise, self.sr, self.fresh);
         }
-        self.set(&hz, &amp, &noise);
         self.follow = Lanes::ZERO;
         self.ring = 0.0;
     }
 
-    /// A frame is complete: find its partials, and head for those of the frame before.
-    fn hop(&mut self, morph: f32) {
-        let a = &mut self.analysis;
-        a.main
-            .analyse(&mut a.fft, &a.window, &a.derivative, self.sr);
-        a.side
-            .analyse(&mut a.fft, &a.window, &a.derivative, self.sr);
-        a.leaving = a.heading;
-        a.heading = a.waiting;
-        // Partials pair up in order of pitch: the lowest of one turns into the lowest of the
-        // other. One without a partner fades where it is.
-        let (mine, other) = (a.main.by_pitch(), a.side.by_pitch());
-        for (m, s) in mine.into_iter().zip(other) {
-            let (am, asd) = (a.main.now.amp[m], a.side.now.amp[s]);
-            let (hm, hs) = (a.main.now.hz[m], a.side.now.hz[s]);
-            let (from, to) = match (am > 0.0, asd > 0.0) {
-                (true, true) => (hm, hs),
-                (false, true) => (hs, hs),
-                _ => (hm, hm),
-            };
-            a.waiting.hz[m] = from * (to / from).powf(morph);
-            a.waiting.amp[m] = am + (asd - am) * morph;
-            a.waiting.noise[m] =
-                a.main.now.noise[m] + (a.side.now.noise[s] - a.main.now.noise[m]) * morph;
+    /// How loud the input makes each of GEN's oscillators.
+    #[inline(always)]
+    fn listen(&mut self, main: &[Stereo], level: &mut [SimdLanes]) {
+        for (x, level) in main.iter().zip(level) {
+            let mono = 0.5 * (x[0] + x[1]);
+            self.filter_g.tick();
+            self.filter_k.tick();
+            let select = self.select.tick();
+            let input = Lanes::splat(mono);
+            let (_, band) = self
+                .filter
+                .tick(&input, &self.filter_g.now, &self.filter_k.now);
+            for i in 0..N {
+                let v = mono + (band[i] * self.filter_k.now[i] - mono) * select;
+                self.env[i] += (v.abs() - self.env[i]) * self.react;
+                // With no time to react the input multiplies the carrier: ring modulation.
+                let e = (self.env[i] + (v - self.env[i]) * self.ring) * FOLLOW_MAKEUP;
+                let a = self.follow[i];
+                level[i] = if a >= 0.0 {
+                    1.0 - a + a * e
+                } else {
+                    (1.0 + a * e.abs().min(1.0)).max(0.0)
+                };
+            }
         }
+    }
+
+    #[inline(always)]
+    fn play(&mut self, main: &[Stereo], side: &[Stereo], out: &mut [Stereo]) {
+        let n = out.len();
+        let mut level = [SimdLanes::splat(1.0); SUB_BLOCK];
+        if self.morphing {
+            for (x, s) in main.iter().zip(side) {
+                self.analysis.main.history.push(0.5 * (x[0] + x[1]));
+                self.analysis.side.history.push(0.5 * (s[0] + s[1]));
+            }
+            self.analysis.fill += n;
+        } else {
+            self.listen(main, &mut level);
+        }
+        let mut shape = [Shape::new(0.0); SUB_BLOCK];
+        shape[..n].fill_with(|| Shape::new(self.shape.tick()));
+        let mut mix = [[SimdLanes::ZERO; 2]; SUB_BLOCK];
+        for bank in &mut self.banks {
+            if bank.sounds() {
+                bank.play(&level[..n], &shape[..n], &mut mix[..n]);
+            } else {
+                bank.amp = Ramp::default();
+                bank.peak = Lanes::ZERO;
+            }
+        }
+        for (out, mix) in out.iter_mut().zip(&mix) {
+            let head = self.headroom.tick();
+            *out = mix.map(|lanes| lanes.sum() * head);
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn play_avx2(&mut self, main: &[Stereo], side: &[Stereo], out: &mut [Stereo]) {
+        self.play(main, side, out);
     }
 }
 
 impl Process for Loris {
     fn reset(&mut self) {
-        self.analysis.main.reset();
-        self.analysis.side.reset();
-        self.analysis.fill = 0;
-        self.analysis.waiting = Partials::default();
-        self.analysis.heading = Partials::default();
-        self.analysis.leaving = Partials::default();
+        self.analysis.reset();
         self.filter = Svf::default();
         self.env = Lanes::ZERO;
         self.levels = Lanes::ZERO;
-        self.noise_low = [Lanes::ZERO; 2];
-        for i in 0..N {
-            // Spread phases keep a stack of partials from starting with one tall peak.
-            self.phase[i] = (i as f32 * 0.618_034).fract();
+        for (b, bank) in self.banks.iter_mut().enumerate() {
+            bank.reset(b);
         }
         self.fresh = true;
     }
 
     fn control(&mut self, f: &Frame, cx: &Context) {
         self.morphing = cx.spectral;
-        for i in 0..f.lanes {
-            self.stereo[i] = f.stereo(i);
-        }
         self.lanes = f.lanes;
         if self.morphing {
             if self.analysis.fill >= HOP {
                 self.analysis.fill -= HOP;
-                self.hop(f.knobs[k::MORPH][0]);
+                let count = COUNTS[f.step(E, k::PARTIALS)];
+                self.analysis.hop(f.knobs[k::MORPH][0], self.sr, count);
             }
             self.control_morph(f);
         } else {
+            for i in 0..N {
+                let pan = if i < f.lanes { f.stereo(i) } else { [0.0; 2] };
+                (self.banks[0].pan[0][i], self.banks[0].pan[1][i]) = pan.into();
+            }
             self.control_gen(f);
         }
         self.shape.aim(f.knobs[k::SHAPE][0], self.fresh);
@@ -408,76 +705,24 @@ impl Process for Loris {
     }
 
     fn process(&mut self, main: &[Stereo], side: &[Stereo], out: &mut [Stereo]) {
-        let mut peak = SimdLanes::ZERO;
-        for ((x, s), out) in main.iter().zip(side).zip(out) {
-            let mono = 0.5 * (x[0] + x[1]);
-            let mut level = SimdLanes::splat(1.0);
-            if self.morphing {
-                self.analysis.main.history.push(mono);
-                self.analysis.side.history.push(0.5 * (s[0] + s[1]));
-                self.analysis.fill += 1;
-            } else {
-                self.filter_g.tick();
-                self.filter_k.tick();
-                let select = self.select.tick();
-                let input = Lanes::splat(mono);
-                let (_, band) = self
-                    .filter
-                    .tick(&input, &self.filter_g.now, &self.filter_k.now);
-                for i in 0..N {
-                    let v = mono + (band[i] * self.filter_k.now[i] - mono) * select;
-                    self.env[i] += (v.abs() - self.env[i]) * self.react;
-                    // With no time to react the input multiplies the carrier: ring modulation.
-                    let e = (self.env[i] + (v - self.env[i]) * self.ring) * FOLLOW_MAKEUP;
-                    let a = self.follow[i];
-                    level[i] = if a >= 0.0 {
-                        1.0 - a + a * e
-                    } else {
-                        (1.0 + a * e.abs().min(1.0)).max(0.0)
-                    };
-                }
-            }
-            self.speed.tick();
-            self.amp.tick();
-            self.tone.tick();
-            self.hiss.tick();
-            let shape = self.shape.tick();
-            let head = self.headroom.tick();
-            // Sine to triangle over the first half, triangle to pulse over the second.
-            let (to_tri, to_pulse) = ((shape * 2.0).min(1.0), (shape * 2.0 - 1.0).max(0.0));
-            let mut white = SimdLanes::ZERO;
-            for v in &mut white.0 {
-                *v = self.noise.bipolar();
-            }
-            let mut y = SimdLanes::ZERO;
-            for i in 0..N {
-                let c = self.noise_coef;
-                self.noise_low[0][i] += c * (white[i] - self.noise_low[0][i]);
-                self.noise_low[1][i] += c * (self.noise_low[0][i] - self.noise_low[1][i]);
-                let zeta = self.noise_low[1][i] * self.noise_scale;
+        #[cfg(target_arch = "x86_64")]
+        if self.has_avx2 {
+            // SAFETY: `has_avx2` is only set where the processor has it.
+            unsafe { self.play_avx2(main, side, out) };
+        } else {
+            self.play(main, side, out);
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        self.play(main, side, out);
 
-                let step = self.speed.now[i];
-                let p = self.phase[i] + step;
-                let turns = floor(p);
-                let p = p - turns;
-                self.phase[i] = p;
-                let sine = sin_turns(p);
-                let quarter = p + 0.25;
-                let tri = 1.0 - 4.0 * (quarter - floor(quarter) - 0.5).abs();
-                let mut v = sine + (tri - sine) * to_tri;
-                // One sample per turn, whichever way the phase runs.
-                let pulse = if turns == 0.0 { 0.0 } else { 1.0 };
-                v += (pulse - v) * to_pulse;
-                y[i] =
-                    v * (self.tone.now[i] + self.hiss.now[i] * zeta) * self.amp.now[i] * level[i];
-                peak[i] = peak[i].max(y[i].abs());
+        // A cursor glows with the loudest of its partials.
+        let mut peak = SimdLanes::ZERO;
+        for (b, bank) in self.banks.iter().enumerate() {
+            for (i, v) in bank.peak.0.iter().enumerate() {
+                let p = b * N + i;
+                let cursor = if p < N { p } else { p % self.lanes };
+                peak[cursor] = peak[cursor].max(*v);
             }
-            let mut sum = [0.0; 2];
-            for i in 0..self.lanes {
-                sum[0] += y[i] * self.stereo[i][0];
-                sum[1] += y[i] * self.stereo[i][1];
-            }
-            *out = sum.map(|v| v * head);
         }
         let fall = SUB_BLOCK as f32 / (0.05 * self.sr);
         for i in 0..N {
@@ -585,6 +830,131 @@ mod tests {
         let half = morph(0.5, &a, &b);
         assert!(tone(&half[24_000..], 600.0, 48e3) > 0.25);
         assert!(tone(&half[24_000..], 400.0, 48e3) < 0.02);
+    }
+
+    /// MORPH with `cursors` in the middle of the pad that share `count` partials.
+    fn shared(cursors: usize, count: usize) -> Frame {
+        let mut s = SlotScene::new(E);
+        s.bank.active_count = cursors;
+        s.bank.x.0.fill(0.5);
+        s.bank.y.0.fill(0.5);
+        s.spread = 1.0;
+        let step = COUNTS.iter().position(|c| *c == count).expect("a step");
+        s.knobs[k::PARTIALS] = E.knobs()[k::PARTIALS].map.norm(step as f32);
+        frame(&s)
+    }
+
+    fn rebuild(l: &mut Loris, f: &Frame, input: &[Stereo]) -> Vec<Stereo> {
+        let cx = Context {
+            spectral: true,
+            ..context(SR)
+        };
+        l.reset();
+        render(l, f, &cx, input)
+    }
+
+    /// Sixty harmonics of 110 Hz, each weaker than the one below.
+    fn harmonics() -> Vec<Stereo> {
+        (0..48_000)
+            .map(|i| {
+                let turns = f64::from(i) * 110.0 / 48e3;
+                let v: f64 = (1..=60)
+                    .map(|h| (std::f64::consts::TAU * turns * f64::from(h)).sin() / f64::from(h))
+                    .sum();
+                [v as f32 * 0.2; 2]
+            })
+            .collect()
+    }
+
+    /// How far harmonic `h` is from where it was, in dB.
+    fn off_by(out: &[f32], h: u32) -> f64 {
+        let hz = 110.0 * f64::from(h);
+        let want = 0.2 / f64::from(h) * std::f64::consts::FRAC_1_SQRT_2;
+        20.0 * (tone(&out[24_000..], hz, 48e3) / want).log10()
+    }
+
+    #[test]
+    fn many_partials_rebuild_what_sixteen_cannot() {
+        let input = harmonics();
+        let play = |count| left(&rebuild(&mut Loris::new(SR), &shared(1, count), &input));
+        let (some, all) = (play(32), play(64));
+        for h in 1..=60 {
+            let off = off_by(&all, h);
+            assert!(off.abs() < 1.0, "harmonic {h}: {off} dB");
+        }
+        assert!(off_by(&some, 30).abs() < 1.0 && off_by(&some, 50) < -20.0);
+    }
+
+    #[test]
+    fn close_harmonics_are_not_noise_and_noise_is() {
+        let heard = |input: &[Stereo]| {
+            let mut l = Loris::new(SR);
+            rebuild(&mut l, &shared(1, 128), input);
+            let p = l.analysis.heading;
+            let (mut sum, mut all) = (0.0, 0.0);
+            for i in 0..MAX_PARTIALS {
+                let power = p.amp[i] * p.amp[i];
+                (sum, all) = (sum + power * p.noise[i], all + power);
+            }
+            sum / all
+        };
+        let (pure, noisy) = (heard(&harmonics()), heard(&noise(48_000, 3)));
+        assert!(pure < 0.01 && noisy > 0.2, "{pure} {noisy}");
+    }
+
+    #[test]
+    fn noise_keeps_its_loudness() {
+        let input = noise(96_000, 5);
+        let out = left(&rebuild(&mut Loris::new(SR), &shared(1, 128), &input));
+        let mono: Vec<f32> = input.iter().map(|s| 0.5 * (s[0] + s[1])).collect();
+        let off = 20.0 * (rms(&out[24_000..]) * 2.0_f32.sqrt() / rms(&mono)).log10();
+        assert!(off.abs() < 4.0, "{off} dB");
+    }
+
+    #[test]
+    fn cursors_move_the_partials_they_share() {
+        // All the way left is two octaves down.
+        let mut f = shared(1, 64);
+        f.x[0] = 0.25;
+        let out = left(&rebuild(&mut Loris::new(SR), &f, &harmonics()));
+        let octave = tone(&out[24_000..], 55.0, 48e3);
+        assert!((octave / 0.1414 - 1.0).abs() < 0.1, "{octave}");
+    }
+
+    #[test]
+    fn fewer_partials_leave_none_behind() {
+        let input = harmonics();
+        let (many, few) = (shared(2, 128), shared(2, 32));
+        let cx = Context {
+            spectral: true,
+            ..context(SR)
+        };
+        let mut l = Loris::new(SR);
+        l.reset();
+        render_with(&mut l, &input, &input, |b| {
+            (if b < 750 { many } else { few }, cx)
+        });
+        let sounding = l.banks.iter().filter(|b| b.sounds()).count();
+        assert_eq!(sounding, 2);
+    }
+
+    #[test]
+    fn a_wider_vector_unit_gives_the_same_sound() {
+        let input = noise(24_000, 9);
+        let f = shared(3, 128);
+        for spectral in [false, true] {
+            let cx = Context {
+                spectral,
+                ..context(SR)
+            };
+            let play = |has_avx2| {
+                let mut l = Loris::new(SR);
+                l.has_avx2 &= has_avx2;
+                l.reset();
+                render(&mut l, &f, &cx, &input)
+            };
+            assert_eq!(play(true), play(false));
+        }
     }
 
     #[test]

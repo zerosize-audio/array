@@ -18,7 +18,7 @@ It is a CLAP and VST3 plugin for macOS, Windows and Linux, and an Audio Unit on 
 | --- | --- | --- |
 | CHISEL | a filter band, minimum-phase or linear-phase | pitch, width, gain |
 | RESON | a tuned waveguide that can ring for ever | pitch, decay, gain |
-| LORIS | a partial of a vocoder, or of a sine and noise model | pitch, noise, gain |
+| LORIS | a partial of a vocoder, or a share of up to 128 partials that rebuild the input | pitch, noise, gain |
 | GRAIN | one of 8 grain heads | delay, shift, gain |
 | TAPE | one of 32 playback heads on a varispeed tape | delay, cutoff, gain |
 | SPACE/FOLD | a moving source in a room, through a wavefolder | distance, azimuth, drive |

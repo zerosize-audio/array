@@ -320,6 +320,7 @@ pub mod knob {
         pub const REACT: usize = 4;
         pub const SELECT: usize = 5;
         pub const MORPH: usize = 6;
+        pub const PARTIALS: usize = 7;
     }
     pub mod grain {
         pub const WINDOW: usize = 0;
@@ -387,7 +388,7 @@ static RESON: [Spec; 7] = [
     spec("EXCITER", Map::Steps(&["INPUT", "SIDE", "GATE"]), 0.0),
     spec("ROTATE", PERCENT, 0.0),
 ];
-static LORIS: [Spec; 7] = [
+static LORIS: [Spec; 8] = [
     spec("MODE", Map::Steps(&["GEN", "MORPH"]), 0.0),
     spec(
         "RATIO",
@@ -411,6 +412,12 @@ static LORIS: [Spec; 7] = [
     ),
     spec("SELECT", PERCENT, 0.6),
     spec("MORPH", PERCENT, 0.0),
+    // The first is what projects from before this knob hold.
+    spec(
+        "PARTIALS",
+        Map::Steps(&["EACH", "32", "64", "128"]),
+        2.0 / 3.0,
+    ),
 ];
 static GRAIN: [Spec; 6] = [
     spec(
@@ -642,6 +649,17 @@ impl Engine {
     #[must_use]
     pub fn default_knobs(self) -> [f32; KNOBS] {
         std::array::from_fn(|k| self.knobs().get(k).map_or(0.0, |s| s.default))
+    }
+
+    /// Whether knob `k` does anything in the spectral form, or in the other one.
+    #[must_use]
+    pub fn uses(self, k: usize, spectral: bool) -> bool {
+        use knob::loris;
+        match (self, k) {
+            (Self::Loris, loris::MORPH | loris::PARTIALS) => spectral,
+            (Self::Loris, loris::RATIO | loris::FOLLOW | loris::REACT | loris::SELECT) => !spectral,
+            _ => true,
+        }
     }
 
     /// Whether the engine, with these knobs, wants the 2048-sample spectral path.

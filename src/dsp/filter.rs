@@ -27,6 +27,18 @@ impl<const N: usize> Ramp<N> {
         }
     }
 
+    /// What one [`tick`](Self::tick) adds.
+    #[must_use]
+    pub fn step(&self) -> &Lanes<N> {
+        &self.step
+    }
+
+    /// Where the sub-block that begins now will end.
+    #[must_use]
+    pub fn end(&self) -> Lanes<N> {
+        Lanes::from_fn(|i| self.now[i] + self.step[i] * SUB_BLOCK as f32)
+    }
+
     #[inline(always)]
     pub fn tick(&mut self) {
         for i in 0..N {
@@ -137,16 +149,19 @@ pub fn soft_clip(v: f32) -> f32 {
     v / (1.0 + v.abs())
 }
 
-/// The largest whole number up to `v`, which must be within ±2^31. Unlike `f32::floor` it is no
-/// library call on x86-64 without SSE4.1, and vectorises.
+/// The largest whole number up to `v`, which must be within ±2^22. Unlike `f32::floor` it is no
+/// library call on x86-64 without SSE4.1, and unlike a cast to an integer, which checks the
+/// range of every value, it vectorises.
 #[inline(always)]
 #[must_use]
 pub fn floor(v: f32) -> f32 {
-    let toward_zero = v as i32 as f32;
-    toward_zero - if toward_zero > v { 1.0 } else { 0.0 }
+    // So large that an `f32` has no place left for a fraction: adding it rounds.
+    const WHOLE: f32 = 12_582_912.0;
+    let nearest = (v + WHOLE) - WHOLE;
+    nearest - if nearest > v { 1.0 } else { 0.0 }
 }
 
-/// `sin(TAU * turns)` for `turns` within ±2^31, to about 4e-6. Vectorises.
+/// `sin(TAU * turns)` for `turns` within ±2^22, to about 4e-6. Vectorises.
 #[inline(always)]
 #[must_use]
 pub fn sin_turns(turns: f32) -> f32 {
@@ -188,6 +203,16 @@ impl DcBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_floor_is_exact() {
+        let whole = [0.0_f32, -0.0, 0.5, 1.0, 1.5, 2.5, 100.0, 4_000_000.0];
+        let beside = whole.iter().flat_map(|v| [*v, v.next_up(), v.next_down()]);
+        let many = (-70_000..70_000).map(|i| i as f32 * 0.037);
+        for v in beside.chain(many).flat_map(|v| [v, -v]) {
+            assert_eq!(floor(v), v.floor(), "{v}");
+        }
+    }
 
     #[test]
     fn the_sine_is_close() {

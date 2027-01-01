@@ -243,7 +243,7 @@ fn voice_to_guitar() -> Preset {
             slot(
                 Engine::Loris,
                 &[[0.0, 0.0, 1.4]; 16],
-                &[(knob::loris::MODE, 1.0)],
+                &[(knob::loris::MODE, 1.0), (knob::loris::PARTIALS, 0.0)],
             ),
             slot(Engine::Space, &[[1.5, -45.0, 1.2], [2.0, 45.0, 1.2]], &[]),
             off(Engine::Tape),

@@ -31,7 +31,7 @@ struct Case {
     knobs: &'static [(usize, f32)],
 }
 
-const CASES: [Case; 10] = [
+const CASES: [Case; 12] = [
     case("chisel", Engine::Chisel, false, &[]),
     case("chisel-linear", Engine::Chisel, true, &[]),
     case("reson", Engine::Reson, false, &[]),
@@ -40,7 +40,19 @@ const CASES: [Case; 10] = [
         "loris-morph",
         Engine::Loris,
         true,
-        &[(knob::loris::MORPH, 0.5)],
+        &[(knob::loris::MORPH, 0.5), (knob::loris::PARTIALS, 0.0)],
+    ),
+    case(
+        "loris-64",
+        Engine::Loris,
+        true,
+        &[(knob::loris::MORPH, 0.5), (knob::loris::PARTIALS, 0.67)],
+    ),
+    case(
+        "loris-128",
+        Engine::Loris,
+        true,
+        &[(knob::loris::MORPH, 0.5), (knob::loris::PARTIALS, 1.0)],
     ),
     case("grain", Engine::Grain, false, &[]),
     case("tape", Engine::Tape, false, &[]),

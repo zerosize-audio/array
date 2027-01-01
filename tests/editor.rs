@@ -4,7 +4,7 @@
 mod headless;
 
 use array::dsp::mod_dag::{Dest, Origin, Target};
-use array::dsp::spec::Engine;
+use array::dsp::spec::{Engine, LatencyRegime, knob::loris};
 use array::params::{MORPH, gesture};
 use array::presets::{BANKS, FACTORY, find};
 use array::ui::{DESIGN, LIGHT, SKIN, TABS, View, guide};
@@ -678,4 +678,31 @@ fn help_opens_the_guide_at_what_is_in_view() {
             assert_eq!(d.opened, [guide(tab, engine)], "page {tab}, slot {slot}");
         }
     }
+}
+
+#[test]
+fn loris_shows_what_its_mode_uses() {
+    let mut d = Desk::new();
+    d.preset("PARTIAL DRIFT");
+    let value = |d: &Desk, k: usize| d.rig.params.slots[0].knobs[k].value.value();
+    // SHAPE and MORPH are turned, then MODE and PARTIALS chosen. The first choice is EACH.
+    d.click(Desk::knob(1));
+    assert!(value(&d, loris::MORPH) > 0.2);
+    let set = |d: &mut Desk, v: f32| {
+        let param = &d.rig.params.slots[0].knobs[loris::PARTIALS].value;
+        gesture(&d.rig.gui.param_setter(), param, v);
+        d.frame(vec![]);
+    };
+    set(&mut d, 1.0);
+    let first = pos2(892.0, Desk::knob(3).y);
+    d.click(first);
+    assert_eq!(value(&d, loris::PARTIALS), 0.0);
+
+    // Without the spectrum it plays GEN, whose controls take the place of PARTIALS.
+    let regime = &d.rig.params.regime;
+    gesture(&d.rig.gui.param_setter(), regime, LatencyRegime::Realtime);
+    d.frame(vec![]);
+    set(&mut d, 1.0);
+    d.click(first);
+    assert_eq!(value(&d, loris::PARTIALS), 1.0);
 }

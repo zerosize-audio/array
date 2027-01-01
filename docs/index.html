@@ -231,9 +231,9 @@
 <section id="loris">
   <h2>loris</h2>
   <div class="about">
-    <p class="lead">Pure tones that your sound opens and closes. Each cursor is one tone, up to 16 cursors.</p>
-    <p>In <b>GEN</b> you place the tones, and each gets louder when the input has something near its pitch. That makes a vocoder that sings a chord.</p>
-    <p>In <b>MORPH</b> it finds the 16 strongest tones in the input and rebuilds the sound from them. The middle of the plane leaves a tone as it was found; away from it, it is moved by up to two octaves.</p>
+    <p class="lead">Pure tones that your sound opens and closes, or that rebuild it. They are held by up to 16 cursors.</p>
+    <p>In <b>GEN</b> you place the tones, one with each cursor, and each gets louder when the input has something near its pitch. That makes a vocoder that sings a chord.</p>
+    <p>In <b>MORPH</b> it finds the strongest tones in the input, up to 128, and rebuilds the sound from them. The cursors share them out: with one cursor you hold the whole sound, with four each holds every fourth tone. The middle of the plane leaves a tone as it was found; away from it, it is moved by up to two octaves.</p>
   </div>
   <div class="toy" data-engine="loris"></div>
   <table class="range">
@@ -247,6 +247,7 @@
     <tr><th>REACT</th><td>0.0 ms to 500 ms</td><td>How slowly they follow. Long gives pads, 0 gives ring modulation. For <b>GEN</b>.</td></tr>
     <tr><th>SELECT</th><td>0 % to 100 %</td><td>How closely each tone listens to its own pitch. At 0 % all hear everything. For <b>GEN</b>.</td></tr>
     <tr><th>MORPH</th><td>0 % to 100 %</td><td>From the tones of the input to those of the sidechain. For <b>MORPH</b>.</td></tr>
+    <tr><th>PARTIALS</th><td>EACH, 32, 64, 128</td><td>How many tones it finds. 32 rebuild one instrument. Noisy sounds, such as drums, come closer with more. <b>EACH</b> gives every cursor one tone of its own, as in Array 0.1. For <b>MORPH</b>.</td></tr>
   </table>
 </section>
 

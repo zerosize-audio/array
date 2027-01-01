@@ -174,6 +174,7 @@ pub const PRESETS: [Factory; 10] = [
             serial([
                 loris(each(16, |_| [632.46, 50.0, 1.0]))
                     .set(loris::MODE, 1.0)
+                    .set(loris::PARTIALS, 0.0)
                     .wide(100.0),
                 tape([[0.35, 4200.0, 0.8]]).mix(30.0),
                 room(2.0, 3.5),

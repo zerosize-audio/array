@@ -32,6 +32,20 @@ impl<const N: usize> Lanes<N> {
         Self(std::array::from_fn(f))
     }
 
+    /// All lanes together, by halves, as a vector unit adds them.
+    #[inline(always)]
+    #[must_use]
+    pub fn sum(&self) -> f32 {
+        let mut eight = [0.0; 8];
+        for lanes in self.0.as_chunks::<8>().0 {
+            for (sum, v) in eight.iter_mut().zip(lanes) {
+                *sum += v;
+            }
+        }
+        let [a, b, c, d, e, f, g, h] = eight;
+        ((a + e) + (c + g)) + ((b + f) + (d + h))
+    }
+
     pub fn clamp_unit(&mut self) {
         for v in &mut self.0 {
             *v = v.clamp(0.0, 1.0);

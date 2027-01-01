@@ -14,8 +14,8 @@ use crate::dsp::expr_vm::Program;
 use crate::dsp::mod_dag::{
     Connection, Dest, MAX_CONNECTIONS, MAX_PROGRAMS, Origin, Target, spec_of,
 };
-use crate::dsp::scene::Scene;
-use crate::dsp::spec::{Engine, Map, Spec};
+use crate::dsp::scene::{LatencyPlan, Scene};
+use crate::dsp::spec::{Engine, LatencyRegime, Map, Spec, knob};
 use crate::params::{ArrayParams, SLOT_NAMES, gesture};
 use crate::shared::Package;
 use crate::state::Patch;
@@ -45,6 +45,19 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// Which slots work on the spectrum.
+    pub fn latency_plan(&self) -> LatencyPlan {
+        let wants = self.params.slots.each_ref().map(|p| {
+            let knobs = p.knobs.each_ref().map(|k| k.value.value());
+            p.engine.value().wants_spectral(&knobs)
+        });
+        LatencyPlan::new(
+            self.params.regime.value(),
+            self.params.topology.value(),
+            wants,
+        )
+    }
+
     pub fn engine(&self, slot: usize) -> Engine {
         self.params.slots[slot].engine.value()
     }
@@ -764,6 +777,27 @@ const CHOICES: usize = 4;
 /// Width of the value right of a slider.
 pub const VALUE_W: f32 = 76.0;
 
+/// Whether `to` chose a form of its engine that the latency on SETUP leaves out.
+fn needs_spectral(cx: &Cx, to: Dest) -> bool {
+    let Dest::Slot {
+        slot,
+        target: Target::Knob(k),
+        ..
+    } = to
+    else {
+        return false;
+    };
+    let engine = cx.engine(usize::from(slot));
+    let (mode, chosen) = match engine {
+        Engine::Chisel => (knob::chisel::PHASE_MODE, 0),
+        Engine::Loris => (knob::loris::MODE, 1),
+        _ => return false,
+    };
+    usize::from(k) == mode
+        && engine.knobs()[mode].map.step(cx.value(to)) == chosen
+        && cx.params.regime.value() == LatencyRegime::Realtime
+}
+
 /// A control on a line of its own: its name, and a slider with its value or the choices there
 /// are.
 pub fn param(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, name_w: f32, to: Dest) {
@@ -803,7 +837,9 @@ pub fn param(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, name_w: f32, to: Des
     }
     let is_over = st.carry.is_none() && ui.rect_contains_pointer(r);
     if is_over {
-        st.info = if can_lock(to) {
+        st.info = if needs_spectral(cx, to) {
+            "This mode works on the spectrum. Choose SPECTRAL on SETUP to hear it."
+        } else if can_lock(to) {
             "Double-click types a value or a formula. R makes it random, right-click locks it against RANDOM."
         } else {
             "Double-click types a value or a formula. R makes it random."

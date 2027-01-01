@@ -80,11 +80,14 @@ pub fn show(ui: &mut Ui, cx: &Cx, st: &mut State, at: Rect) {
         y += ROW;
     }
     y += 12.0;
-    let knobs = &cx.engine(s).knobs()[..cx.engine(s).knobs().len().min(KNOBS)];
+    let engine = cx.engine(s);
+    let knobs = &engine.knobs()[..engine.knobs().len().min(KNOBS)];
     let is_choice = |k: &usize| matches!(knobs[*k].map, Map::Steps(_));
+    let is_spectral = cx.latency_plan().spectral[s];
+    let used = (0..knobs.len()).filter(|k| engine.uses(*k, is_spectral));
     // What is turned, then what is chosen.
-    let turned = (0..knobs.len()).filter(|k| !is_choice(k));
-    for k in turned.chain((0..knobs.len()).filter(is_choice)) {
+    let (chosen, turned): (Vec<_>, Vec<_>) = used.partition(is_choice);
+    for k in turned.into_iter().chain(chosen) {
         let to = Dest::slot(s, Target::Knob(k as u8));
         param(ui, cx, st, line(y), NAME_W, to);
         y += ROW;

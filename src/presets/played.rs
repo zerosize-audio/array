@@ -65,6 +65,7 @@ pub const PRESETS: [Factory; 10] = [
             serial([
                 loris(each(16, |_| [632.46, 50.0, 1.0]))
                     .set(loris::MODE, 1.0)
+                    .set(loris::PARTIALS, 0.0)
                     .set(loris::MORPH, 25.0)
                     .wide(60.0),
                 room(0.8, 1.5),
