@@ -224,7 +224,7 @@ impl<K: Kind> Plugin for Array<K> {
     ];
     const MIDI_INPUT: MidiConfig = K::MIDI;
 
-    type Editor = nice_plug_egui::EguiEditor<ui::App>;
+    type Editor = ui::Resizable;
     type SysExMessage = ();
     type BackgroundTask = ();
 
