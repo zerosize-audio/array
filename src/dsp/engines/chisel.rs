@@ -12,7 +12,7 @@
 use realfft::num_complex::Complex32;
 
 use super::{Context, Frame, Process, Stereo};
-use crate::dsp::cursor::{Lanes, MAX_CURSORS, SimdLanes, stereo_gains};
+use crate::dsp::cursor::{Lanes, MAX_CURSORS, SUB_BLOCK, SimdLanes, stereo_gains};
 use crate::dsp::filter::{Glide, Ramp, Svf, one_pole, svf_g};
 use crate::dsp::spec::{Engine, knob::chisel as k};
 use crate::dsp::stft::{Fft, History, OVERLAP, OverlapAdd, hann, size};
@@ -24,6 +24,9 @@ const EAR: usize = N;
 const E: Engine = Engine::Chisel;
 /// Widths under this fade a band out, so that crossing zero does not click.
 const THIN: f32 = 0.5;
+/// Seconds for a band of MIN to come or go, at the least. WIDTH can jump from a wide pass to a
+/// wide cut, which swaps all there is to hear.
+const TURN: f32 = 0.01;
 /// Brings the level of a band, usually -30 to -20 dB, up to about 1.
 const ENV_MAKEUP: f32 = 16.0;
 /// The most that X-ENV opens a band.
@@ -701,7 +704,14 @@ impl Process for Chisel {
 
     fn control(&mut self, f: &Frame, cx: &Context) {
         self.spectral = cx.spectral;
-        self.bands = bands(f, cx.f0, self.sr);
+        let was = std::mem::replace(&mut self.bands, bands(f, cx.f0, self.sr));
+        if !self.fresh && !self.spectral {
+            let most = SUB_BLOCK as f32 / (TURN * self.sr);
+            for (b, was) in self.bands.iter_mut().zip(&was).take(f.lanes) {
+                b.pass = b.pass.clamp(was.pass - most, was.pass + most);
+                b.cut = b.cut.clamp(was.cut - most, was.cut + most);
+            }
+        }
         for i in 0..f.lanes {
             self.paired[i] = stereo_gains(i, f.spread[i]);
             self.stereo[i] = f.stereo(i);
@@ -995,6 +1005,24 @@ mod tests {
                 .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
                 .fold(0.0, f32::max);
             assert!(bend < 0.0035, "{bend}");
+        }
+    }
+
+    #[test]
+    fn a_band_that_turns_into_a_cut_does_not_click() {
+        let (pass, cut) = (band(1000.0, 24.0), band(1000.0, -24.0));
+        let (pass, cut) = (frame(&pass), frame(&cut));
+        let input = sine(24_000, 1000.0, SR, 0.16);
+        for (from, to) in [(pass, cut), (cut, pass)] {
+            let out = left(&render_with(&mut Chisel::new(SR), &input, &input, |b| {
+                (if b < 400 { from } else { to }, context(SR))
+            }));
+            // The sine itself has 0.0027 in the second difference.
+            let bend = out[9600..]
+                .windows(3)
+                .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
+                .fold(0.0, f32::max);
+            assert!(bend < 0.0036, "{bend}");
         }
     }
 
