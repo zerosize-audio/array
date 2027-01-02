@@ -41,7 +41,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "TELEPHONE",
         "A small speaker in a small box. M1: a smaller one.",
-        (-4.2, 3.9),
+        (-4.0, 4.9),
         || {
             serial([
                 chisel([[1100.0, 30.0, 1.5]])

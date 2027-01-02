@@ -121,7 +121,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "HARDER IS OLDER",
         "Velocity folds the sound, pressure opens it. M1: folds all.",
-        (-6.3, 2.3),
+        (-6.2, 6.2),
         || {
             serial([
                 space([[0.0, 0.0, 1.2]]).set(space::FOLD, 6.0),

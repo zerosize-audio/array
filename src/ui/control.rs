@@ -813,9 +813,41 @@ fn needs_spectral(cx: &Cx, to: Dest) -> bool {
         && cx.params.regime.value() == LatencyRegime::Realtime
 }
 
+/// Whether `to` is SPACE/FOLD's SYMMETRY while nothing folds.
+fn waits_for_fold(cx: &Cx, to: Dest) -> bool {
+    let Dest::Slot {
+        slot,
+        target: Target::Knob(k),
+        ..
+    } = to
+    else {
+        return false;
+    };
+    let fold = Dest::slot(usize::from(slot), Target::Knob(knob::space::FOLD as u8));
+    cx.engine(usize::from(slot)) == Engine::Space
+        && usize::from(k) == knob::space::SYMMETRY
+        && cx.value(fold) == 0.0
+        && !cx.is_moved(fold)
+}
+
+/// Whether `to` is heard only while something moves.
+fn needs_motion(cx: &Cx, to: Dest) -> bool {
+    matches!(to, Dest::Slot { slot, target: Target::Knob(k), .. }
+        if cx.engine(usize::from(slot)) == Engine::Space && usize::from(k) == knob::space::DOPPLER)
+}
+
 /// A control on a line of its own: its name, and a slider with its value or the choices there
 /// are.
 pub fn param(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, name_w: f32, to: Dest) {
+    let was = ui.opacity();
+    if waits_for_fold(cx, to) {
+        ui.multiply_opacity(0.4);
+    }
+    line_of(ui, cx, st, r, name_w, to);
+    ui.set_opacity(was);
+}
+
+fn line_of(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, name_w: f32, to: Dest) {
     let Some(spec) = cx.spec(to) else { return };
     let around = r.expand2(vec2(8.0, 0.0));
     let line = ui.interact(r, ui.scope_id().with(("line", to)), Sense::click());
@@ -854,6 +886,10 @@ pub fn param(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, name_w: f32, to: Des
     if is_over {
         st.info = if needs_spectral(cx, to) {
             "This mode works on the spectrum. Choose SPECTRAL on SETUP to hear it."
+        } else if waits_for_fold(cx, to) {
+            "Leans the fold to one side. Turn up FOLD to hear it."
+        } else if needs_motion(cx, to) {
+            "Bends the pitch while DISTANCE moves: short bends it hard. Drag a cursor or modulate X to hear it."
         } else if can_lock(to) {
             "Double-click types a value or a formula. R makes it random, right-click locks it against RANDOM."
         } else {

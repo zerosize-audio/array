@@ -1,16 +1,28 @@
 //! SPACE/FOLD: moving sources in a room, a wavefolder, and a safety limiter.
 
 use super::{Context, Frame, Process, Stereo};
-use crate::dsp::cursor::Lanes;
+use crate::dsp::cursor::{Lanes, stereo_gains};
 use crate::dsp::filter::{DcBlock, Glide, Ramp, one_pole, sin_turns};
 use crate::dsp::ring::{Ring, mix_back_cubic};
 use crate::dsp::spec::{Engine, knob::space as k};
-use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, SQRT_2, TAU};
 
 const N: usize = 8;
+/// The voices: the other ear of a lone cursor, then the cursors.
+const V: usize = N + 4;
 const E: Engine = Engine::Space;
 /// Delay per metre: 150 ms at 50 m.
 const SECONDS_PER_METRE: f32 = 0.003;
+/// The most that FOLD turns a voice up before the folder.
+const MOST_DRIVE: f32 = 32.0;
+/// How long the folder takes to weigh what it does to the level, in seconds.
+const WEIGHING: f32 = 0.05;
+/// Keeps the two levels apart from nothing in silence, where the folder only turns up.
+const FAINT: f32 = 1e-9;
+/// Where AIR DAMP at 100 % puts the cutoff at 50 m, in octaves below 20 kHz, and how that
+/// builds up on the way: the first metres take the most.
+const AIR_OCTAVES: f32 = 6.5;
+const AIR_CURVE: f32 = 0.3;
 /// -0.2 dBFS.
 pub const CEILING: f32 = 0.977_237;
 /// Where the limiter starts to bend.
@@ -67,19 +79,39 @@ fn fold(a: f32, b: f32) -> f32 {
     sin_turns(mid / TAU) * sinc
 }
 
+/// How much FOLD turns a voice up. The first steps do the most, as the ear has it.
+#[inline]
+fn drive_of(amount: f32) -> f32 {
+    (MOST_DRIVE.ln() * amount.sqrt()).exp()
+}
+
+/// The cutoff of the air, in Hz.
+#[inline]
+fn air_cutoff(metres: f32, damp: f32) -> f32 {
+    20_000.0 * (-AIR_OCTAVES * damp * (metres / 50.0).powf(AIR_CURVE)).exp2()
+}
+
 pub struct SpaceFold {
     sr: f32,
     input: [Ring; 2],
-    target: Lanes<N>,
-    delay: Lanes<N>,
+    target: Lanes<V>,
+    delay: Lanes<V>,
     slew: f32,
-    air: Ramp<N>,
-    low: Lanes<N>,
-    level: Ramp<N>,
-    left: Ramp<N>,
-    right: Ramp<N>,
-    pickup: [Stereo; N],
-    phase: Lanes<N>,
+    air: Ramp<V>,
+    low: Lanes<V>,
+    /// The cursors' Z: how hard a voice goes into the folder.
+    level: Ramp<V>,
+    /// What the distance leaves of a voice, on each side.
+    left: Ramp<V>,
+    right: Ramp<V>,
+    pickup: [Stereo; V],
+    phase: Lanes<V>,
+    /// What the folder turns into an offset, and the power before and after it.
+    offset: Lanes<V>,
+    before: Lanes<V>,
+    after: Lanes<V>,
+    weigh: f32,
+    settle: f32,
     drive: Glide,
     folded: Glide,
     symmetry: Glide,
@@ -87,7 +119,7 @@ pub struct SpaceFold {
     dc: DcBlock,
     limiter: Limiter,
     limit: bool,
-    lanes: usize,
+    voices: usize,
     fresh: bool,
 }
 
@@ -107,8 +139,13 @@ impl SpaceFold {
             level: Ramp::default(),
             left: Ramp::default(),
             right: Ramp::default(),
-            pickup: [[1.0, 0.0]; N],
+            pickup: [[1.0, 0.0]; V],
             phase: Lanes::ZERO,
+            offset: Lanes::ZERO,
+            before: Lanes::ZERO,
+            after: Lanes::ZERO,
+            weigh: one_pole(WEIGHING, sr),
+            settle: TAU * 10.0 / sr,
             drive: Glide::default(),
             folded: Glide::default(),
             symmetry: Glide::default(),
@@ -116,7 +153,7 @@ impl SpaceFold {
             dc,
             limiter: Limiter::new(sr),
             limit: true,
-            lanes: 1,
+            voices: 2,
             fresh: true,
         }
     }
@@ -127,6 +164,8 @@ impl Process for SpaceFold {
         self.input.iter_mut().for_each(Ring::reset);
         self.low = Lanes::ZERO;
         self.phase = Lanes::ZERO;
+        self.offset = Lanes::ZERO;
+        (self.before, self.after) = (Lanes::ZERO, Lanes::ZERO);
         self.dc.reset();
         self.limiter.reset();
         self.fresh = true;
@@ -138,31 +177,54 @@ impl Process for SpaceFold {
         let (mut air, mut level) = (Lanes::ZERO, Lanes::ZERO);
         let (mut left, mut right) = (Lanes::ZERO, Lanes::ZERO);
         for i in 0..lanes {
+            let v = i + 1;
             let metres = axes[0].map.value(f.x[i]);
-            self.target[i] = 2.0 + metres * SECONDS_PER_METRE * self.sr;
-            let cutoff = 20_000.0 * (-metres * 0.08 * f.knobs[k::AIR][i]).exp();
-            air[i] = 1.0 - (-TAU * (cutoff / self.sr).min(0.45)).exp();
-            if metres * f.knobs[k::AIR][i] == 0.0 {
-                air[i] = 1.0;
-            }
-            level[i] = f.gain(E, i) / (1.0 + metres * 0.2);
-            (right[i], left[i]) = (f.y[i].clamp(0.0, 1.0) * FRAC_PI_2).sin_cos();
-            self.pickup[i] = f.stereo(i);
+            self.target[v] = 2.0 + metres * SECONDS_PER_METRE * self.sr;
+            let damp = f.knobs[k::AIR][i];
+            air[v] = if metres * damp == 0.0 {
+                1.0
+            } else {
+                let cutoff = air_cutoff(metres, damp);
+                1.0 - (-TAU * (cutoff / self.sr).min(0.45)).exp()
+            };
+            level[v] = f.gain(E, i);
+            let far = 1.0 / (1.0 + metres * 0.2);
+            let (sin, cos) = (f.y[i].clamp(0.0, 1.0) * FRAC_PI_2).sin_cos();
+            (left[v], right[v]) = (cos * far, sin * far);
+            self.pickup[v] = stereo_gains(i, f.spread[i]);
         }
-        let started = if self.fresh { 0 } else { self.lanes };
-        for i in started..lanes {
-            self.delay[i] = self.target[i];
+        // A cursor on its own has an ear for each channel, so that the sound stays as wide as it
+        // was. To one side there is less room for width. As a second cursor fades in, the first
+        // one goes over to what SPREAD gives it, and its other ear closes.
+        let alone = 1.0 - f.weight[1];
+        let width = 1.0 - (2.0 * f.y[0].clamp(0.0, 1.0) - 1.0).abs();
+        let (near, across) = (0.5 * (1.0 + width), 0.5 * (1.0 - width));
+        (self.target[0], air[0], level[0]) = (self.target[1], air[1], level[1]);
+        (left[0], right[0]) = (left[1] * across * alone, right[1] * near * alone);
+        left[1] *= 1.0 - alone * (1.0 - near);
+        right[1] *= 1.0 - alone * (1.0 - across);
+        self.pickup[0] = [0.0, SQRT_2];
+        let paired = self.pickup[1];
+        self.pickup[1] = [
+            paired[0] + (SQRT_2 - paired[0]) * alone,
+            paired[1] * (1.0 - alone),
+        ];
+
+        let voices = lanes + 1;
+        let started = if self.fresh { 0 } else { self.voices };
+        for v in started..voices {
+            self.delay[v] = self.target[v];
         }
-        self.lanes = lanes;
+        self.voices = voices;
         self.slew = one_pole(f.knob(E, k::DOPPLER) * 0.001, self.sr);
         self.air.aim(&air, self.fresh);
         self.level.aim(&level, self.fresh);
         self.left.aim(&left, self.fresh);
         self.right.aim(&right, self.fresh);
-        let amount = f.knobs[k::FOLD][0];
-        // The first tenth of the knob brings the folder in, the rest drives it.
-        self.folded.aim((amount * 10.0).min(1.0), self.fresh);
-        self.drive.aim(1.0 + 11.0 * amount * amount, self.fresh);
+        let amount = f.knobs[k::FOLD][0].clamp(0.0, 1.0);
+        // The first twentieth of the knob brings the folder in, all of it drives it.
+        self.folded.aim((amount * 20.0).min(1.0), self.fresh);
+        self.drive.aim(drive_of(amount), self.fresh);
         self.symmetry
             .aim(f.knobs[k::SYMMETRY][0] * FRAC_PI_4, self.fresh);
         self.headroom.aim(f.headroom(), self.fresh);
@@ -185,25 +247,34 @@ impl Process for SpaceFold {
             }
             let (drive, folded) = (self.drive.tick(), self.folded.tick());
             let symmetry = self.symmetry.tick();
-            let (mut dry, mut wet) = (Lanes::<N>::ZERO, Lanes::<N>::ZERO);
-            for i in 0..self.lanes {
+            let mut voice = Lanes::<V>::ZERO;
+            for i in 0..self.voices {
                 self.delay[i] += (self.target[i] - self.delay[i]) * self.slew;
                 let v = mix_back_cubic(&self.input, self.pickup[i], self.delay[i]);
-                self.low[i] += (v - self.low[i]) * self.air.now[i];
-                dry[i] = self.low[i] * self.level.now[i];
+                voice[i] = v * self.level.now[i];
             }
-            let phase = Lanes::<N>::from_fn(|i| dry[i] * drive + symmetry);
+            let phase = Lanes::<V>::from_fn(|i| voice[i] * drive + symmetry);
             if folded > 0.0 {
-                for i in 0..N {
-                    wet[i] = fold(self.phase[i], phase[i]);
+                let still = sin_turns(symmetry / TAU);
+                for i in 0..V {
+                    // SYMMETRY moves the middle of the wave, which is not to count as level.
+                    let bent = fold(self.phase[i], phase[i]) - still - self.offset[i];
+                    self.offset[i] += bent * self.settle;
+                    self.before[i] += (voice[i] * voice[i] - self.before[i]) * self.weigh;
+                    self.after[i] += (bent * bent - self.after[i]) * self.weigh;
+                    // As loud as it went in. Both start from nothing together, so the first
+                    // sample of a hit has the right gain already.
+                    let even = (self.before[i] + FAINT) / (self.after[i] + FAINT * drive * drive);
+                    let wet = bent * even.min(4.0).sqrt();
+                    voice[i] += (wet - voice[i]) * folded;
                 }
             }
+            self.phase = phase;
             let mut sum = [0.0; 2];
-            for i in 0..self.lanes {
-                self.phase[i] = phase[i];
-                let v = dry[i] + (wet[i] - dry[i]) * folded;
-                sum[0] += v * self.left.now[i];
-                sum[1] += v * self.right.now[i];
+            for i in 0..self.voices {
+                self.low[i] += (voice[i] - self.low[i]) * self.air.now[i];
+                sum[0] += self.low[i] * self.left.now[i];
+                sum[1] += self.low[i] * self.right.now[i];
             }
             let head = self.headroom.tick();
             let mut y = self.dc.tick(sum.map(|v| v * head));
@@ -289,5 +360,98 @@ mod tests {
         assert!(tone(&odd, 600.0, 48e3) > 20.0 * tone(&even, 600.0, 48e3));
         let mean = odd.iter().sum::<f32>() / odd.len() as f32;
         assert!(mean.abs() < 2e-3, "{mean}");
+    }
+
+    /// A slot with one cursor at `metres`.
+    fn at(metres: f32, fold: f32) -> SlotScene {
+        let mut s = SlotScene::new(E);
+        s.bank.x[0] = metres / 50.0;
+        (s.knobs[k::FOLD], s.knobs[k::AIR], s.knobs[k::LIMITER]) = (fold, 0.0, 0.0);
+        s
+    }
+
+    /// The second half of what `s` makes of `input`.
+    fn settled(s: &SlotScene, input: &[Stereo]) -> Vec<Stereo> {
+        let out = render(&mut SpaceFold::new(SR), &frame(s), &context(SR), input);
+        out[input.len() / 2..].to_vec()
+    }
+
+    #[test]
+    fn fold_changes_the_tone_and_not_the_level() {
+        // The peak of a usual sound, at -16 dB.
+        let input = sine(48_000, 300.0, SR, 0.16);
+        for metres in [0.0, 5.0, 20.0] {
+            let plain = rms(&left(&settled(&at(metres, 0.0), &input)));
+            let mut last = 0.0;
+            for fold in [0.1, 0.2, 0.35, 0.5] {
+                let out = left(&settled(&at(metres, fold), &input));
+                let level = rms(&out) / plain;
+                assert!((0.9..1.1).contains(&level), "{metres} m, {fold}: {level}");
+                let third = tone(&out, 900.0, 48e3) / tone(&out, 300.0, 48e3);
+                assert!(third > 1.5 * last, "{metres} m, {fold}: {third}");
+                last = third;
+            }
+            // -7 dB at 50 %, as near as far.
+            assert!(last > 0.3, "{metres} m: {last}");
+        }
+    }
+
+    #[test]
+    fn symmetry_keeps_the_level() {
+        let input = sine(48_000, 300.0, SR, 0.16);
+        for fold in [0.1, 0.3, 0.6] {
+            let mut s = at(0.0, fold);
+            let even = rms(&left(&settled(&s, &input)));
+            s.knobs[k::SYMMETRY] = 1.0;
+            let level = rms(&left(&settled(&s, &input))) / even;
+            assert!((0.9..1.1).contains(&level), "{fold}: {level}");
+        }
+    }
+
+    #[test]
+    fn a_lone_cursor_keeps_the_width() {
+        let input: Vec<Stereo> = sine(24_000, 300.0, SR, 0.3)
+            .iter()
+            .zip(sine(24_000, 500.0, SR, 0.3))
+            .map(|(a, b)| [a[0], b[0]])
+            .collect();
+        let hears = |out: &[Stereo], c: usize, hz: f64| {
+            tone(&out.iter().map(|v| v[c]).collect::<Vec<_>>(), hz, 48e3)
+        };
+        let out = settled(&at(0.0, 0.0), &input);
+        assert!(hears(&out, 0, 300.0) > 100.0 * hears(&out, 0, 500.0));
+        assert!(hears(&out, 1, 500.0) > 100.0 * hears(&out, 1, 300.0));
+        // All the way to one side both channels are there, and nothing on the other side.
+        let mut s = at(0.0, 0.0);
+        s.bank.y[0] = 0.0;
+        let out = settled(&s, &input);
+        let (a, b) = (hears(&out, 0, 300.0), hears(&out, 0, 500.0));
+        assert!((a / b - 1.0).abs() < 0.05, "{a} {b}");
+        assert!(out.iter().all(|v| v[1].abs() < 1e-3));
+    }
+
+    #[test]
+    fn air_is_heard_from_a_few_metres() {
+        let input = sine(24_000, 6000.0, SR, 0.3);
+        let mut s = at(5.0, 0.0);
+        let clear = rms(&left(&settled(&s, &input)));
+        s.knobs[k::AIR] = 1.0;
+        let dull = rms(&left(&settled(&s, &input)));
+        assert!(dull < 0.5 * clear, "{dull} of {clear}");
+    }
+
+    #[test]
+    fn silence_and_hits_into_a_deep_fold_stay_in_bounds() {
+        let mut s = at(0.0, 1.0);
+        s.knobs[k::SYMMETRY] = 1.0;
+        let mut input = vec![[0.0; 2]; 48_000];
+        assert!(settled(&s, &input).iter().flatten().all(|v| v.abs() < 1e-4));
+        for (i, x) in input.iter_mut().enumerate() {
+            let t = (i % 12_000) as f32 / SR;
+            *x = [0.5 * (-t * 40.0).exp() * (TAU * 200.0 * t).cos(); 2];
+        }
+        let out = render(&mut SpaceFold::new(SR), &frame(&s), &context(SR), &input);
+        let most = out.iter().flatten().fold(0.0_f32, |m, v| m.max(v.abs()));
+        assert!((0.1..1.5).contains(&most), "{most}");
     }
 }

@@ -305,18 +305,18 @@
   <h2>space/fold</h2>
   <div class="about">
     <p class="lead">Places around you, and a wavefolder. Each cursor is one place the sound comes from, up to 8 cursors.</p>
-    <p>A place further away is later, quieter and duller. Move it, and its pitch bends as a passing car's does.</p>
+    <p>A place further away is later, quieter and duller. Move it, and its pitch bends as a passing car's does. A single cursor keeps the sound as wide as it came in.</p>
     <p>A limiter at the end catches what gets too loud, which makes this a good engine for the last slot.</p>
   </div>
   <div class="toy" data-engine="space-fold"></div>
   <table class="range">
     <tr><th>DISTANCE</th><td>0.0 m to 50.0 m</td><td>How far away it is. 50 m is 150 ms late.</td></tr>
     <tr><th>AZIMUTH</th><td>-100 % to 100 %</td><td>From left to right.</td></tr>
-    <tr><th>DRIVE</th><td>-inf dB to +6.0 dB</td><td>How loud it is, and how hard it goes into the folder.</td></tr>
-    <tr><th>FOLD</th><td>0 % to 100 %</td><td>Folds the peaks of the wave back down. More is brighter and harsher.</td></tr>
-    <tr><th>SYMMETRY</th><td>0 % to 100 %</td><td>Folds one side more than the other, for a warmer tone.</td></tr>
-    <tr><th>AIR DAMP</th><td>0 % to 100 %</td><td>How much treble the distance takes.</td></tr>
-    <tr><th>DOPPLER</th><td>5.0 ms to 2000 ms</td><td>How slowly a place follows its cursor. Short bends the pitch hard, long hardly at all.</td></tr>
+    <tr><th>DRIVE</th><td>-inf dB to +6.0 dB</td><td>How loud it is, and how hard it goes into the folder. The distance makes no difference to the fold.</td></tr>
+    <tr><th>FOLD</th><td>0 % to 100 %</td><td>Folds the peaks of the wave back down. More is brighter and harsher, and about as loud. Loud sounds fold more than soft ones.</td></tr>
+    <tr><th>SYMMETRY</th><td>0 % to 100 %</td><td>Folds one side more than the other, for a warmer tone. It needs FOLD above 0 %, and is greyed out until then.</td></tr>
+    <tr><th>AIR DAMP</th><td>0 % to 100 %</td><td>How much treble the distance takes. The first few metres take the most.</td></tr>
+    <tr><th>DOPPLER</th><td>5.0 ms to 2000 ms</td><td>How slowly a place follows its cursor. Short bends the pitch hard, long hardly at all. You hear it only while DISTANCE moves, by hand or by a modulator.</td></tr>
     <tr><th>LIMITER</th><td>OFF, ON</td><td>Keeps the slot below 0 dB.</td></tr>
   </table>
 </section>

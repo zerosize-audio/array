@@ -41,7 +41,7 @@ pub const PRESETS: [Factory; 7] = [
     Factory::new(
         "RED SPIRAL",
         "A loop that shifts a little further each time.",
-        (-6.3, 7.1),
+        (-8.2, 7.6),
         red_spiral,
     ),
     Factory::new(
@@ -218,7 +218,7 @@ fn red_spiral() -> Preset {
             ),
         ],
     );
-    p.scene.feedback = 0.45;
+    p.scene.feedback = 0.6;
     p.scene.slots[0].spread = 1.0;
     p.scene.slots[2].spread = 1.0;
     p.mix = 0.6;

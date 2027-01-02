@@ -108,7 +108,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "ROTOR",
         "A horn that turns in a cabinet. M1: brakes and speeds up.",
-        (-5.7, 5.1),
+        (-2.5, 5.1),
         || {
             serial([
                 chisel([[150.0, 32.0, 1.0], [1700.0, 34.0, 1.3]]).set(chisel::PHASE_MODE, 1.0),

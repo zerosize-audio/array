@@ -69,7 +69,7 @@ pub const PATCHES: [Factory; 20] = [
     Factory::new(
         "FOLD BASS",
         "A folder that each note of the bass opens anew.",
-        (-11.3, 4.3),
+        (-12.9, 6.3),
         fold_bass,
     ),
     Factory::new(

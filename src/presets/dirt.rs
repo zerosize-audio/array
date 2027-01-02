@@ -6,7 +6,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "WARM CREASE",
         "A little weight and a little edge. M1: more.",
-        (-6.3, 5.4),
+        (-6.1, 6.0),
         || {
             serial([
                 space([[0.0, 0.0, 1.2]])
@@ -23,10 +23,10 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "HARD CREASE",
         "Folds the wave many times over. M1: once more.",
-        (-7.0, 0.9),
+        (-6.8, 5.2),
         || {
             serial([
-                space([[0.0, 0.0, 1.4]]).set(space::FOLD, 62.0),
+                space([[0.0, 0.0, 1.4]]).set(space::FOLD, 55.0),
                 chisel([[20.0, 48.0, 1.0]]).set(chisel::PHASE_MODE, 1.0),
                 room(0.3, 0.6),
             ])
@@ -38,11 +38,11 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "LEANING TUBE",
         "Bends one side of the wave only. M1: leans further.",
-        (-7.8, 4.9),
+        (-6.6, 5.8),
         || {
             serial([
                 space([[0.0, 0.0, 1.3]])
-                    .set(space::FOLD, 30.0)
+                    .set(space::FOLD, 24.0)
                     .set(space::SYMMETRY, 45.0),
                 chisel([[20.0, 50.0, 1.0]]).set(chisel::PHASE_MODE, 1.0),
                 room(0.3, 0.6),
@@ -56,11 +56,11 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "MIDDLE BURNS",
         "Dirt in the middle, the rest stays clean. M1: hotter.",
-        (-8.5, 3.2),
+        (-2.4, 3.7),
         || {
             serial([
                 chisel([[750.0, 18.0, 1.4]]).set(chisel::PHASE_MODE, 1.0),
-                space([[0.0, 0.0, 1.4]]).set(space::FOLD, 48.0),
+                space([[0.0, 0.0, 1.4]]).set(space::FOLD, 34.0),
                 room(0.4, 0.8).mix(100.0),
             ])
             .m1(b(space::FOLD), 0.45)
@@ -71,10 +71,10 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "TOUCH TO TEAR",
         "Clean when soft, torn when loud. M1: tears sooner.",
-        (-5.9, 5.1),
+        (-5.3, 5.1),
         || {
             serial([
-                space([[0.0, 0.0, 1.2]]).set(space::FOLD, 4.0),
+                space([[0.0, 0.0, 1.2]]).set(space::FOLD, 2.0),
                 chisel([[20.0, 50.0, 1.0]]).set(chisel::PHASE_MODE, 1.0),
                 room(0.3, 0.6),
             ])
@@ -86,13 +86,13 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "RUSTY CHIMES",
         "Struck metal, then sandpaper. M1: coarser.",
-        (-8.0, 2.4),
+        (-3.4, 4.1),
         || {
             serial([
                 reson(notes(&[60.0, 67.0, 70.0, 74.0, 81.0], 1.8))
                     .set(reson::WARP, 70.0)
                     .wide(80.0),
-                space([[0.0, -40.0, 1.0], [0.0, 40.0, 1.0]]).set(space::FOLD, 35.0),
+                space([[0.0, -40.0, 1.0], [0.0, 40.0, 1.0]]).set(space::FOLD, 28.0),
                 room(1.5, 2.5).mix(100.0),
             ])
             .m1(b(space::FOLD), 0.45)
@@ -103,14 +103,14 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "LOW GROWL",
         "An animal under the floor. M1: it wakes up.",
-        (-8.4, 4.8),
+        (-12.8, 7.1),
         || {
             serial([
                 grain([[0.02, -12.0, 1.2]])
                     .set(grain::WINDOW, 45.0)
                     .set(grain::DETECT, 40.0),
                 space([[0.0, 0.0, 1.3]])
-                    .set(space::FOLD, 32.0)
+                    .set(space::FOLD, 20.0)
                     .set(space::SYMMETRY, 30.0),
                 chisel([[20.0, 32.0, 1.0]])
                     .set(chisel::BUMP, 35.0)
@@ -125,13 +125,13 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "LOST STATION",
         "Radio from far away, fading in and out. M1: loses the signal.",
-        (-5.9, 4.5),
+        (0.6, 5.1),
         || {
             serial([
                 chisel([[1300.0, 22.0, 1.5]])
                     .set(chisel::PHASE_MODE, 1.0)
                     .set(chisel::BUMP, 25.0),
-                space([[0.0, 0.0, 1.3]]).set(space::FOLD, 38.0),
+                space([[0.0, 0.0, 1.3]]).set(space::FOLD, 25.0),
                 tape([[0.03, 4000.0, 1.0]]).set(tape::FEEDBACK, 0.0),
             ])
             .drift(0, 2.0, a(X), 0.03)
@@ -145,13 +145,13 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "OCTAVE DIRT",
         "One octave up and one down, crushed together. M1: crushes.",
-        (-9.5, 5.1),
+        (-15.1, 5.8),
         || {
             serial([
                 grain([[0.016, 12.0, 0.9], [0.016, -12.0, 1.1]])
                     .set(grain::WINDOW, 32.0)
                     .wide(20.0),
-                space([[0.0, 0.0, 1.2]]).set(space::FOLD, 26.0),
+                space([[0.0, 0.0, 1.2]]).set(space::FOLD, 18.0),
                 room(0.4, 0.7).mix(100.0),
             ])
             .m1(b(space::FOLD), 0.5)
@@ -162,10 +162,10 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SCORCHED TAPE",
         "The echoes are more broken than the sound. M1: repeats.",
-        (4.4, 4.4),
+        (0.1, 4.9),
         || {
             serial([
-                space([[0.0, 0.0, 1.2]]).set(space::FOLD, 45.0),
+                space([[0.0, 0.0, 1.2]]).set(space::FOLD, 32.0),
                 taps([[0.23, 1900.0, 1.0], [0.46, 1300.0, 0.9]])
                     .set(tape::FEEDBACK, 50.0)
                     .set(tape::Q, 2.0)

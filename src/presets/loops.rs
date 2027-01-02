@@ -186,7 +186,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "LONG MEMORY",
         "Three seconds later it all comes back. M1: sooner.",
-        (11.2, 4.9),
+        (12.6, 5.1),
         || {
             around(
                 65.0,

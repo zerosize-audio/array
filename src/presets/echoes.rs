@@ -39,7 +39,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "MIDNIGHT DUB",
         "Dark echoes with a resonant edge. M1: opens the filter.",
-        (4.0, 4.6),
+        (6.2, 4.1),
         || {
             serial([
                 taps([[0.375, 520.0, 1.0], [0.75, 760.0, 0.9]])
