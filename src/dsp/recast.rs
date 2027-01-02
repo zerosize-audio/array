@@ -30,12 +30,14 @@ pub fn is_harmonic(rank: f32) -> bool {
 pub const REACH: usize = 8;
 
 /// A steady sine as the transform sees it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Sine {
     pub bin: usize,
     /// Its pitch, in bins.
     pub place: f32,
     pub amp: Complex32,
+    /// What it has more of on the left than on the right, halved, like a side signal.
+    pub side: Complex32,
     /// `sin(PI * place)`, which every bin needs.
     turn: f32,
 }
@@ -47,6 +49,7 @@ impl Sine {
             bin,
             place,
             amp: Complex32::default(),
+            side: Complex32::default(),
             turn: (PI * place).sin(),
         }
     }
@@ -73,6 +76,7 @@ impl std::ops::Neg for Sine {
     fn neg(self) -> Self {
         Self {
             amp: -self.amp,
+            side: -self.side,
             ..self
         }
     }
@@ -92,6 +96,8 @@ pub struct Move {
     pub read: f32,
     /// Left and right.
     pub gain: [f32; 2],
+    /// The same for the side signal.
+    pub width: [f32; 2],
 }
 
 /// A smooth curve over the harmonics, in octaves of amplitude. It is drawn over pairs of bins.
@@ -241,13 +247,15 @@ impl Recast {
     }
 
     /// Move the frame in `spectrum`, whose harmonics are `root` bins apart. It consists of
-    /// `sines` and of `rest`. `part` tells what becomes of a peak at a place, in bins, and is
+    /// `sines` and of `rest`, and its side signal of theirs and of `wide`, which is empty if the
+    /// sound is mono. `part` tells what becomes of a peak at a place, in bins, and is
     /// asked from the lowest to the highest. The timbre `stays` where it is, or else goes with
     /// the tones. All of it stays as loud.
     pub fn frame(
         &mut self,
         sines: &[Sine],
         rest: &[Complex32],
+        wide: &[Complex32],
         root: f32,
         stays: bool,
         mut part: impl FnMut(f32) -> Move,
@@ -306,13 +314,15 @@ impl Recast {
                 if lands > 0.0 && lands < (self.bins - 1) as f32 {
                     let moved = Sine {
                         amp: sine.amp * spin * gain,
+                        side: sine.side * spin * gain,
                         ..Sine::new((bin as f32 + by + 0.5).max(0.0) as usize, lands)
                     };
                     let (low, high) = (moved.bin.saturating_sub(REACH), moved.bin + REACH);
                     for k in low..=high.min(self.bins - 1) {
-                        let v = moved.amp * moved.at(k);
-                        for (to, side) in self.moved.iter_mut().zip(to.gain) {
-                            to[k] += v * side;
+                        let shape = moved.at(k);
+                        for (ear, out) in self.moved.iter_mut().enumerate() {
+                            out[k] +=
+                                (moved.amp * to.gain[ear] + moved.side * to.width[ear]) * shape;
                         }
                     }
                 }
@@ -327,14 +337,15 @@ impl Recast {
                 let power = v.norm_sqr() * sides;
                 before += power;
                 after += power * gain * gain;
-                let v = v * spin * gain;
+                let turned = spin * gain;
+                let side = wide.get(k).copied().unwrap_or_default();
                 let at = k as i32 + whole as i32;
-                for (at, v) in [(at, v * (1.0 - share)), (at + 1, v * -share)] {
+                for (at, share) in [(at, 1.0 - share), (at + 1, -share)] {
                     let Some(at) = usize::try_from(at).ok().filter(|at| *at < self.bins) else {
                         continue;
                     };
-                    for (moved, side) in self.moved.iter_mut().zip(to.gain) {
-                        moved[at] += v * side;
+                    for (ear, moved) in self.moved.iter_mut().enumerate() {
+                        moved[at] += (v * to.gain[ear] + side * to.width[ear]) * turned * share;
                     }
                 }
             }

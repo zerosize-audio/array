@@ -183,6 +183,10 @@ fn jump(x: &[f32]) -> f32 {
         .fold(0.0, f32::max)
 }
 
+/// How loud a tone of [`tuned`] is, for one of 1.
+const DRONE: f32 = 0.18;
+
+/// LORIS alone, which plays a tone by itself.
 fn tuned(hz: f32) -> Scene {
     let mut s = with(
         Topology::Serial,
@@ -210,15 +214,16 @@ fn a_cell_of_the_same_structure_morphs() {
     let mut p = processor();
     let silence = vec![[0.0; 2]; 24_000];
     let play = |p: &mut Processor| left(&run_in(p, &live, &patch, &silence, 128));
-    assert!(tone(&play(&mut p)[4800..], 200.0, 48e3) > 0.6);
+    let level = f64::from(DRONE);
+    assert!(tone(&play(&mut p)[4800..], 200.0, 48e3) > 0.6 * level);
     p.event(Event::Recall(5), None);
     let first_half = play(&mut p);
     let second_half = play(&mut p);
     // Halfway in time it is halfway in pitch: 400 Hz.
-    assert!(tone(&second_half[..960], 420.0, 48e3) > 0.6);
-    let steepest = 0.12; // An 800 Hz sine moves 0.105 per sample.
+    assert!(tone(&second_half[..960], 420.0, 48e3) > 0.6 * level);
+    let steepest = 0.12 * DRONE; // An 800 Hz sine moves 0.105 per sample.
     assert!(jump(&first_half) < steepest && jump(&second_half) < steepest);
-    assert!(tone(&play(&mut p)[2400..], 800.0, 48e3) > 0.6);
+    assert!(tone(&play(&mut p)[2400..], 800.0, 48e3) > 0.6 * level);
     assert_eq!(p.cell, Some(5));
 }
 
@@ -244,9 +249,9 @@ fn another_structure_crossfades_without_a_click_or_a_gap() {
         Some(36),
     );
     let out = left(&run_in(&mut p, &live, &patch, &silence, 128));
-    assert!(jump(&out) < 0.07, "{}", jump(&out));
+    assert!(jump(&out) < 0.07 * DRONE, "{}", jump(&out));
     for part in out.chunks(1600) {
-        assert!(rms(part) > 0.3, "{}", rms(part));
+        assert!(rms(part) > 0.3 * DRONE, "{}", rms(part));
     }
     assert!(p.fade.is_none());
     let now = p.voices[p.active].structure();
