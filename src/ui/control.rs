@@ -813,34 +813,70 @@ fn needs_spectral(cx: &Cx, to: Dest) -> bool {
         && cx.params.regime.value() == LatencyRegime::Realtime
 }
 
-/// Whether `to` is SPACE/FOLD's SYMMETRY while nothing folds.
-fn waits_for_fold(cx: &Cx, to: Dest) -> bool {
+/// What to do to hear `to`, if that is at rest because a control that it depends on is at zero.
+fn waits_for(cx: &Cx, to: Dest) -> Option<&'static str> {
+    let Dest::Slot { slot, target, .. } = to else {
+        return None;
+    };
+    let slot = usize::from(slot);
+    let (needs, text) = match (cx.engine(slot), target) {
+        (Engine::Space, Target::Knob(k)) if usize::from(k) == knob::space::SYMMETRY => (
+            knob::space::FOLD,
+            "Leans the fold to one side. Turn up FOLD to hear it.",
+        ),
+        (Engine::Tape, Target::Y) => (
+            knob::tape::Q,
+            "The pitch of this head's filter. Turn up Q to hear it.",
+        ),
+        (Engine::Tape, Target::Knob(k)) if usize::from(k) == knob::tape::ROTATE => (
+            knob::tape::FEEDBACK,
+            "Swaps the sides on each round. Turn up FEEDBACK to hear it.",
+        ),
+        (Engine::Grain, Target::Knob(k)) if usize::from(k) == knob::grain::ROTATE => (
+            knob::grain::FEEDBACK,
+            "Swaps the sides on each round. Turn up FEEDBACK to hear it.",
+        ),
+        _ => return None,
+    };
+    let needs = Dest::slot(slot, Target::Knob(needs as u8));
+    (cx.value(needs) == 0.0 && !cx.is_moved(needs)).then_some(text)
+}
+
+/// What `to` needs to be heard, for controls where that is no single other control.
+fn needs(cx: &Cx, to: Dest) -> Option<&'static str> {
     let Dest::Slot {
         slot,
         target: Target::Knob(k),
         ..
     } = to
     else {
-        return false;
+        return None;
     };
-    let fold = Dest::slot(usize::from(slot), Target::Knob(knob::space::FOLD as u8));
-    cx.engine(usize::from(slot)) == Engine::Space
-        && usize::from(k) == knob::space::SYMMETRY
-        && cx.value(fold) == 0.0
-        && !cx.is_moved(fold)
-}
-
-/// Whether `to` is heard only while something moves.
-fn needs_motion(cx: &Cx, to: Dest) -> bool {
-    matches!(to, Dest::Slot { slot, target: Target::Knob(k), .. }
-        if cx.engine(usize::from(slot)) == Engine::Space && usize::from(k) == knob::space::DOPPLER)
+    match (cx.engine(usize::from(slot)), usize::from(k)) {
+        (Engine::Space, knob::space::DOPPLER) => Some(
+            "Bends the pitch while DISTANCE moves: short bends it hard. Drag a cursor or modulate X to hear it.",
+        ),
+        (Engine::Chisel, knob::chisel::X_ENV) => Some(
+            "The sidechain opens the bands, or pushes them down below zero. Without one, the input does.",
+        ),
+        (Engine::Grain, knob::grain::WINDOW) => {
+            Some("The length of a grain. Shift the pitch to hear it.")
+        }
+        (Engine::Grain, knob::grain::DETECT) => {
+            Some("Joins the grains where they fit. Shift the pitch to hear it.")
+        }
+        (Engine::Tape, knob::tape::FADE) => Some(
+            "Heads that you move fade instead of bending. Away from SPEED 1x it also shifts the pitch for good.",
+        ),
+        _ => None,
+    }
 }
 
 /// A control on a line of its own: its name, and a slider with its value or the choices there
 /// are.
 pub fn param(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, name_w: f32, to: Dest) {
     let was = ui.opacity();
-    if waits_for_fold(cx, to) {
+    if waits_for(cx, to).is_some() {
         ui.multiply_opacity(0.4);
     }
     line_of(ui, cx, st, r, name_w, to);
@@ -886,10 +922,8 @@ fn line_of(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, name_w: f32, to: Dest)
     if is_over {
         st.info = if needs_spectral(cx, to) {
             "This mode works on the spectrum. Choose SPECTRAL on SETUP to hear it."
-        } else if waits_for_fold(cx, to) {
-            "Leans the fold to one side. Turn up FOLD to hear it."
-        } else if needs_motion(cx, to) {
-            "Bends the pitch while DISTANCE moves: short bends it hard. Drag a cursor or modulate X to hear it."
+        } else if let Some(text) = waits_for(cx, to).or_else(|| needs(cx, to)) {
+            text
         } else if can_lock(to) {
             "Double-click types a value or a formula. R makes it random, right-click locks it against RANDOM."
         } else {
