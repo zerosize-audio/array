@@ -3,6 +3,7 @@
 //! `cargo run --example window -- [seconds]`, Linux with X11 and macOS only. With `check` for the
 //! seconds it moves the pointer over a button and away, and fails if the editor then stops drawing, or if
 //! it, opened again, or the next instance does not open at the size that the host gave this one.
+//! `check-old` does the same on macOS as if the system were older than macOS 14.
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "support/clap.rs"]
@@ -25,6 +26,8 @@ trait Desk: Sized {
     fn run(&self, time: std::time::Duration);
     /// Allow for a computer without a graphics card, such as those that run the checks.
     fn without_graphics_card() {}
+    /// Take away what the system has had only since macOS 14.
+    fn before_macos_14() {}
 }
 
 #[cfg(target_os = "linux")]
@@ -115,11 +118,11 @@ mod desk {
 
     use clap_sys::ext::gui::{CLAP_WINDOW_API_COCOA, clap_window, clap_window_handle};
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
-    use objc2::{MainThreadMarker, MainThreadOnly, sel};
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, ffi, msg_send, sel};
     use objc2_app_kit::{
         NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventMask,
-        NSEventModifierFlags, NSEventType, NSWindow, NSWindowStyleMask,
+        NSEventModifierFlags, NSEventType, NSView, NSWindow, NSWindowStyleMask,
     };
     use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, ns_string};
 
@@ -146,6 +149,46 @@ mod desk {
             }
             list.push(0);
             INIT_FORMAT.get().expect("the original")(this, name, list.as_ptr())
+        }
+    }
+
+    type Responds = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, Sel) -> Bool;
+    static RESPONDS: OnceLock<Responds> = OnceLock::new();
+
+    /// `-[NSView respondsToSelector:]` of a system without display links for views.
+    unsafe extern "C-unwind" fn responds(this: *mut AnyObject, name: Sel, asked: Sel) -> Bool {
+        if asked == sel!(displayLinkWithTarget:selector:) {
+            return Bool::NO;
+        }
+        // SAFETY: the original has the same signature.
+        unsafe { RESPONDS.get().expect("the original")(this, name, asked) }
+    }
+
+    /// `-[NSView displayLinkWithTarget:selector:]` there: the exception for a method that is missing.
+    unsafe extern "C-unwind" fn no_display_link(
+        this: *mut AnyObject,
+        name: Sel,
+        _target: *mut AnyObject,
+        _selector: Sel,
+    ) -> *mut AnyObject {
+        // SAFETY: every object has this method, and it does not return.
+        let () = unsafe { msg_send![this, doesNotRecognizeSelector: name] };
+        std::ptr::null_mut()
+    }
+
+    /// Give `NSView` another method `name`, and leave the classes above it alone.
+    ///
+    /// # Safety
+    /// `new` has the signature of that method.
+    unsafe fn replace(name: Sel, new: Imp) {
+        let view = NSView::class();
+        let Some(old) = view.instance_method(name) else {
+            return;
+        };
+        // SAFETY: the class and the method exist, and the caller vouches for `new`.
+        unsafe {
+            let types = ffi::method_getTypeEncoding(old);
+            ffi::class_replaceMethod(std::ptr::from_ref(view).cast_mut(), name, new, types);
         }
     }
 
@@ -191,6 +234,32 @@ mod desk {
                 INIT_FORMAT
                     .get_or_init(|| std::mem::transmute::<Imp, InitFormat>(init.implementation()));
                 init.set_implementation(std::mem::transmute::<InitFormat, Imp>(init_format));
+            }
+        }
+
+        fn before_macos_14() {
+            // SAFETY: each has the signature of the method it stands in for. No window is open yet, and
+            // the original is there before anything asks for it.
+            unsafe {
+                let name = sel!(respondsToSelector:);
+                let original = NSView::class().instance_method(name).expect("a method");
+                RESPONDS.get_or_init(|| {
+                    std::mem::transmute::<Imp, Responds>(original.implementation())
+                });
+                replace(name, std::mem::transmute::<Responds, Imp>(responds));
+                // Nothing to do on a system that really is that old.
+                replace(
+                    sel!(displayLinkWithTarget:selector:),
+                    std::mem::transmute::<
+                        unsafe extern "C-unwind" fn(
+                            *mut AnyObject,
+                            Sel,
+                            *mut AnyObject,
+                            Sel,
+                        ) -> *mut AnyObject,
+                        Imp,
+                    >(no_display_link),
+                );
             }
         }
 
@@ -286,14 +355,14 @@ const COUNTED: std::ops::Range<usize> = 3..6;
 
 /// Fail if the editor drew too little. `marks` has the frames that there were at the start of each second.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn still_draws(marks: &[u32]) -> Outcome {
+fn still_draws(marks: &[u32], least: u32) -> Outcome {
     let counts: Vec<u32> = marks.windows(2).map(|m| m[1] - m[0]).collect();
     println!(
         "frames in each second: {counts:?}, with the pointer at rest from {}",
         COUNTED.start
     );
     // Slow machines without a graphics card draw few, but must not stop.
-    if counts[COUNTED].iter().any(|&n| n < 4) {
+    if counts[COUNTED].iter().any(|&n| n < least) {
         return Err("the editor stopped drawing".into());
     }
     Ok(())
@@ -377,7 +446,8 @@ fn main() -> Outcome {
     const ID: &std::ffi::CStr = c"com.zerosize-audio.array";
 
     let word = std::env::args().nth(1);
-    let is_check = word.as_deref() == Some("check");
+    let is_old = word.as_deref() == Some("check-old");
+    let is_check = is_old || word.as_deref() == Some("check");
     let seconds = match word {
         Some(s) if !is_check => s.parse()?,
         _ if is_check => COUNTED.end as f64,
@@ -387,6 +457,9 @@ fn main() -> Outcome {
         leave_the_user_alone();
         clap::alone();
         Window::without_graphics_card();
+    }
+    if is_old {
+        Window::before_macos_14();
     }
     let p = Instance::new(ID, 48_000.0);
     let gui: &clap_plugin_gui = p.extension(CLAP_EXT_GUI).ok_or("no editor")?;
@@ -463,7 +536,8 @@ fn main() -> Outcome {
     unsafe { gui.destroy.expect("destroy")(p.0) };
     println!("closed after {frames} frames");
     if is_check {
-        still_draws(&marks)?;
+        // A timer gets less of a slow machine than a display link.
+        still_draws(&marks, if is_old { 2 } else { 4 })?;
         println!("this instance again:");
         opens_at(&p, OTHER)?;
         println!("another instance:");
