@@ -227,11 +227,6 @@ pub(crate) mod testing {
         x.iter().map(|s| s[0]).collect()
     }
 
-    /// What a lone cursor hears of `x`.
-    pub fn both(x: &[Stereo]) -> Vec<f32> {
-        x.iter().map(|[l, r]| 0.5 * (l + r)).collect()
-    }
-
     pub fn rms(x: &[f32]) -> f32 {
         (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
     }

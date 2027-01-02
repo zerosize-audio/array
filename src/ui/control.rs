@@ -874,6 +874,12 @@ fn needs(cx: &Cx, to: Dest) -> Option<&'static str> {
         (Engine::Grain, knob::grain::DETECT) => {
             Some("Joins the grains where they fit. Shift the pitch to hear it.")
         }
+        (Engine::Reson, knob::reson::ROTATE) => Some(
+            "Neighbours pass their sound on. A single string swaps the sides of a stereo sound.",
+        ),
+        (Engine::Reson, knob::reson::TRACK) => {
+            Some("Moves all strings with the pitch. MIDI waits for the first note.")
+        }
         (Engine::Loris, knob::loris::MORPH) => Some(
             "From the tones of the input to those of the sidechain. Connect a sidechain to hear it.",
         ),
