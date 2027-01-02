@@ -93,7 +93,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "LOWER PARTNER",
         "Someone hums an octave below. M1: how loud.",
-        (4.4, 6.0),
+        (6.9, 5.9),
         || {
             serial([
                 loris(each(12, |i| [hz(50.0 + 2.0 * i), 6.0, 0.5]))

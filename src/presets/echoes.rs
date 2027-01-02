@@ -21,7 +21,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "PING PONG",
         "From side to side, a little darker each time. M1: faster.",
-        (5.6, 4.6),
+        (3.0, 4.7),
         || {
             serial([
                 tape([[0.25, 5000.0, 1.0], [0.5, 3800.0, 0.95]])
@@ -39,11 +39,11 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "MIDNIGHT DUB",
         "Dark echoes with a resonant edge. M1: opens the filter.",
-        (6.2, 4.1),
+        (7.3, 4.2),
         || {
             serial([
                 taps([[0.375, 520.0, 1.0], [0.75, 760.0, 0.9]])
-                    .set(tape::FEEDBACK, 62.0)
+                    .set(tape::FEEDBACK, 95.0)
                     .set(tape::Q, 4.0)
                     .wide(80.0),
                 space([[0.5, 0.0, 0.9]]).set(space::FOLD, 10.0),
@@ -122,7 +122,7 @@ pub const PRESETS: [Factory; 10] = [
         || {
             serial([
                 taps([[0.3, 180.0, 1.4], [0.45, 260.0, 1.2]])
-                    .set(tape::FEEDBACK, 58.0)
+                    .set(tape::FEEDBACK, 85.0)
                     .set(tape::Q, 1.5)
                     .wide(30.0),
                 room(3.0, 5.0),

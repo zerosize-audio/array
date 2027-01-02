@@ -6,10 +6,10 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "MOUTH",
         "Three formants. M1: closes the lips.",
-        (-9.2, 5.1),
+        (-9.3, 5.1),
         || {
             serial([
-                chisel([[700.0, 7.0, 2.2], [1200.0, 6.0, 1.9], [2600.0, 6.0, 1.7]])
+                chisel([[700.0, 7.0, 3.9], [1200.0, 6.0, 3.4], [2600.0, 6.0, 3.0]])
                     .set(chisel::PHASE_MODE, 1.0)
                     .set(chisel::BUMP, 40.0),
                 room(0.5, 1.0),
@@ -163,7 +163,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "HARMONIC COMB",
         "Bands on the overtones of what you play. M1: narrower.",
-        (-5.7, 5.1),
+        (-4.2, 5.5),
         || {
             serial([
                 chisel(each(8, |i| [hz(60.0) * (2.0 * i + 1.0), 4.0, 2.2]))

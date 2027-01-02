@@ -6,7 +6,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SYMPATHY",
         "Twelve open strings ring along with you. M1: how long.",
-        (-3.7, 2.5),
+        (-0.6, 2.3),
         || {
             let open = notes(
                 &[
@@ -28,7 +28,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "TWELVE STRING",
         "Six pairs, each a little apart. M1: further apart.",
-        (-8.2, 2.6),
+        (-4.9, 3.2),
         || {
             let pairs = each(12, |i| {
                 let note = [40.0, 45.0, 50.0, 55.0, 59.0, 64.0][i as usize / 2];
@@ -52,10 +52,10 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "BOWED GLASS",
         "High plates that take their time. M1: bends the glass.",
-        (13.8, 8.6),
+        (11.7, 3.8),
         || {
             serial([
-                reson(notes(&[72.0, 76.0, 79.0, 83.0, 86.0, 91.0], 9.0))
+                reson(notes(&[72.0, 76.0, 79.0, 83.0, 86.0, 91.0], 4.0))
                     .set(reson::DAMP, 45.0)
                     .set(reson::WARP, 30.0)
                     .wide(100.0),
@@ -71,7 +71,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "TUBULAR",
         "Long pipes struck by what you play. M1: larger pipes.",
-        (0.2, 3.2),
+        (2.3, 3.7),
         || {
             serial([
                 reson(notes(&[41.0, 48.0, 56.0, 60.0, 65.0], 4.0))
@@ -89,7 +89,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "BUZZING BRIDGE",
         "Bright strings against a fretboard. M1: more buzz.",
-        (-7.7, 2.0),
+        (-5.9, 2.7),
         || {
             serial([
                 reson(notes(&[45.0, 52.0, 57.0, 64.0], 3.0))
@@ -108,7 +108,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "PREPARED",
         "Every string has something else stuck in it. M1: more of it.",
-        (3.8, 4.8),
+        (3.1, 4.7),
         || {
             serial([
                 reson(notes(
@@ -149,7 +149,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SLACK STRINGS",
         "Loud notes pull the pitch down. M1: how far.",
-        (-5.5, 7.1),
+        (-1.9, 7.1),
         || {
             serial([
                 reson(notes(&[48.0, 55.0, 60.0, 63.0, 67.0, 70.0], 1.6))
@@ -167,7 +167,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "MUTED MINOR",
         "A ninth chord under the palm of the hand. M1: lifts it.",
-        (-6.8, 6.4),
+        (-2.9, 6.4),
         || {
             serial([
                 reson(notes(&[45.0, 52.0, 55.0, 59.0, 60.0, 64.0], 0.18))
@@ -185,7 +185,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "HOLLOW REEDS",
         "Pipes without their even overtones. M1: opens them.",
-        (2.6, 6.0),
+        (3.4, 6.4),
         || {
             serial([
                 reson(notes(&[50.0, 57.0, 62.0, 65.0, 69.0], 1.4))

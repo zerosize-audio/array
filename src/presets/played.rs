@@ -6,7 +6,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "KEY STRINGS",
         "Notes tune the strings, the input strikes them. M1: longer.",
-        (-9.0, 4.3),
+        (-5.8, 3.7),
         || {
             serial([
                 reson(notes(&[48.0, 55.0, 60.0, 64.0, 67.0, 72.0], 1.2))
@@ -63,7 +63,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SPLICED TWINS",
         "Partials between the input and the sidechain. M1: from one to the other.",
-        (0.3, 5.1),
+        (-1.7, 5.1),
         || {
             serial([
                 loris(each(16, |_| [632.46, 50.0, 1.0]))
@@ -159,7 +159,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SIDE CLOUD",
         "Grains of the sidechain around the dry input. M1: higher.",
-        (10.4, 3.0),
+        (10.2, 4.3),
         || {
             serial([
                 grain(each(6, |i| [0.09 + 0.1 * i, 0.0, 1.0]))
@@ -179,7 +179,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SLIDE GUITAR",
         "Slide bends the strings, notes tune them. M1: bends too.",
-        (-4.9, 3.7),
+        (-2.1, 3.7),
         || {
             serial([
                 reson(notes(&[48.0, 55.0, 60.0, 64.0], 2.5))

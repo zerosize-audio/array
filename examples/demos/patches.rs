@@ -9,43 +9,43 @@ pub const PATCHES: [Factory; 20] = [
     Factory::new(
         "PIANO HALO",
         "Strings that nobody plays, ringing along with a piano.",
-        (-8.0, 3.0),
+        (-6.2, 2.7),
         piano_halo,
     ),
     Factory::new(
         "DRUM HARP",
         "Strings tuned by notes and struck by drums.",
-        (-13.1, 4.3),
+        (-10.7, 4.6),
         drum_harp,
     ),
     Factory::new(
         "ROBOT CHOIR",
         "A voice opens the partials of a chord.",
-        (1.5, 5.7),
+        (0.6, 5.8),
         robot_choir,
     ),
     Factory::new(
         "DRUM GATE",
         "Bands of a pad, each opened by what the drums on the sidechain do there.",
-        (0.4, 5.1),
+        (-7.3, 4.9),
         drum_gate,
     ),
     Factory::new(
         "VOICE TO GUITAR",
         "The partials of a voice turn into those of a guitar.",
-        (-6.6, 5.1),
+        (-9.3, 5.1),
         voice_to_guitar,
     ),
     Factory::new(
         "FROZEN BELLS",
         "Heads that catch a moment of a bell and hold on to it, each for a while of its own.",
-        (2.1, 5.7),
+        (0.3, 3.9),
         frozen_bells,
     ),
     Factory::new(
         "SHIMMER",
         "A loop that climbs an octave each time round, behind a piano.",
-        (2.3, 3.0),
+        (-2.1, 4.2),
         shimmer,
     ),
     Factory::new(
@@ -57,13 +57,13 @@ pub const PATCHES: [Factory; 20] = [
     Factory::new(
         "DUB STABS",
         "Echoes that feed on themselves, through a filter that opens by hand.",
-        (1.7, 6.5),
+        (2.3, 5.9),
         dub_stabs,
     ),
     Factory::new(
         "FLUTE ORBIT",
         "A flute, its fifth and its lower octave, wandering around the listener.",
-        (0.1, 5.2),
+        (2.5, 5.7),
         flute_orbit,
     ),
     Factory::new(
@@ -87,31 +87,31 @@ pub const PATCHES: [Factory; 20] = [
     Factory::new(
         "BROKEN DRUMS",
         "Drums cut into pieces that land in other places.",
-        (1.0, 6.1),
+        (-1.6, 5.5),
         broken_drums,
     ),
     Factory::new(
         "BACKWARDS",
         "A guitar whose strokes swell backwards, beside itself.",
-        (0.4, 5.0),
+        (0.8, 6.3),
         backwards,
     ),
     Factory::new(
         "METAL BARS",
         "Sticks on bars of metal: stiff strings, tuned to no piano.",
-        (-5.6, 3.9),
+        (-4.8, 5.0),
         metal_bars,
     ),
     Factory::new(
         "LOW SHADOW",
         "Low strings that follow the pitch of a flute, an octave and two below.",
-        (-4.7, 5.1),
+        (-1.2, 3.9),
         low_shadow,
     ),
     Factory::new(
         "WIND HARP",
         "Wind through strings. Four scenes, one chord each, and a slow way from one to the next.",
-        (-10.5, 2.5),
+        (-10.1, 3.3),
         wind_harp,
     ),
     Factory::new(
@@ -123,7 +123,7 @@ pub const PATCHES: [Factory; 20] = [
     Factory::new(
         "TWO STREAMS",
         "Drums and bass in one slot, a pad from the sidechain in the other, stepping back for them.",
-        (3.9, 5.9),
+        (1.3, 5.1),
         two_streams,
     ),
 ];

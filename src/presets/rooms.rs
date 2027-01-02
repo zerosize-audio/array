@@ -68,7 +68,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "WIDE DOUBLE",
         "The same take twice, left and right. M1: a looser double.",
-        (-0.7, 5.8),
+        (1.1, 5.6),
         || {
             serial([
                 grain([[0.018, -0.12, 1.0], [0.027, 0.12, 1.0]])
@@ -108,7 +108,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "ROTOR",
         "A horn that turns in a cabinet. M1: brakes and speeds up.",
-        (-2.5, 5.1),
+        (-3.1, 5.1),
         || {
             serial([
                 chisel([[150.0, 32.0, 1.0], [1700.0, 34.0, 1.3]]).set(chisel::PHASE_MODE, 1.0),

@@ -17,7 +17,7 @@ pub const PRESETS: [Factory; 7] = [
     Factory::new(
         "GLASS SWARM",
         "Detuned strings that drift apart, in a tape's echoes.",
-        (-2.8, 6.0),
+        (1.0, 4.0),
         glass_swarm,
     ),
     Factory::new(
@@ -29,19 +29,19 @@ pub const PRESETS: [Factory; 7] = [
     Factory::new(
         "CANON GRAINS",
         "Six heads that follow MACRO 1, one after another.",
-        (-4.0, 6.8),
+        (-2.8, 6.0),
         canon_grains,
     ),
     Factory::new(
         "COMB VOWELS",
         "Combs that ring on the pitch they hear.",
-        (-1.4, 5.5),
+        (-2.4, 7.1),
         comb_vowels,
     ),
     Factory::new(
         "RED SPIRAL",
         "A loop that shifts a little further each time.",
-        (-8.2, 7.6),
+        (12.4, 3.7),
         red_spiral,
     ),
     Factory::new(
@@ -218,7 +218,7 @@ fn red_spiral() -> Preset {
             ),
         ],
     );
-    p.scene.feedback = 0.6;
+    p.scene.feedback = 0.8;
     p.scene.slots[0].spread = 1.0;
     p.scene.slots[2].spread = 1.0;
     p.mix = 0.6;

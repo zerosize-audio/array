@@ -46,7 +46,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "RINGING PIPE",
         "A comb inside a loop. M1: tunes the pipe.",
-        (-2.7, 5.4),
+        (-1.0, 5.9),
         || {
             around(
                 35.0,
@@ -64,7 +64,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SLOW BLOOM",
         "Grows long after you stop. M1: grows longer.",
-        (12.3, 5.7),
+        (18.0, 5.5),
         || {
             around(
                 58.0,
@@ -84,12 +84,12 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "WHISTLER",
         "A narrow band that nearly takes off. M1: its pitch.",
-        (0.3, 5.0),
+        (3.4, 4.5),
         || {
             around(
                 30.0,
                 [
-                    chisel([[880.0, 6.0, 1.5]])
+                    chisel([[880.0, 10.0, 2.0]])
                         .set(chisel::PHASE_MODE, 1.0)
                         .set(chisel::BUMP, 20.0),
                     tape([[0.012, 9000.0, 0.9]]).set(tape::FEEDBACK, 0.0),
@@ -125,7 +125,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "MELTING CLOCK",
         "Repeats lose their grip on pitch. M1: all of it.",
-        (9.1, 5.5),
+        (8.9, 5.3),
         || {
             around(
                 52.0,
@@ -146,7 +146,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "STAIR OF FOURTHS",
         "Up a fourth, down an octave, again. M1: in reverse.",
-        (1.7, 5.4),
+        (3.6, 4.5),
         || {
             around(
                 50.0,
@@ -166,7 +166,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "THIN ICE",
         "Loses its bass on every round and starts to glitter. M1: thinner.",
-        (6.1, 4.7),
+        (6.8, 5.1),
         || {
             around(
                 55.0,

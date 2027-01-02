@@ -23,7 +23,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "HARD CREASE",
         "Folds the wave many times over. M1: once more.",
-        (-6.8, 5.2),
+        (-7.0, 5.4),
         || {
             serial([
                 space([[0.0, 0.0, 1.4]]).set(space::FOLD, 55.0),
@@ -56,7 +56,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "MIDDLE BURNS",
         "Dirt in the middle, the rest stays clean. M1: hotter.",
-        (-2.4, 3.7),
+        (-1.3, 3.2),
         || {
             serial([
                 chisel([[750.0, 18.0, 1.4]]).set(chisel::PHASE_MODE, 1.0),
@@ -86,7 +86,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "RUSTY CHIMES",
         "Struck metal, then sandpaper. M1: coarser.",
-        (-3.4, 4.1),
+        (-1.2, 4.2),
         || {
             serial([
                 reson(notes(&[60.0, 67.0, 70.0, 74.0, 81.0], 1.8))
@@ -103,12 +103,12 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "LOW GROWL",
         "An animal under the floor. M1: it wakes up.",
-        (-12.8, 7.1),
+        (-8.2, 6.1),
         || {
             serial([
                 grain([[0.02, -12.0, 1.2]])
                     .set(grain::WINDOW, 45.0)
-                    .set(grain::DETECT, 40.0),
+                    .set(grain::DETECT, 10.0),
                 space([[0.0, 0.0, 1.3]])
                     .set(space::FOLD, 20.0)
                     .set(space::SYMMETRY, 30.0),
@@ -125,7 +125,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "LOST STATION",
         "Radio from far away, fading in and out. M1: loses the signal.",
-        (0.6, 5.1),
+        (2.6, 4.5),
         || {
             serial([
                 chisel([[1300.0, 22.0, 1.5]])
@@ -145,7 +145,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "OCTAVE DIRT",
         "One octave up and one down, crushed together. M1: crushes.",
-        (-15.1, 5.8),
+        (-6.6, 5.1),
         || {
             serial([
                 grain([[0.016, 12.0, 0.9], [0.016, -12.0, 1.1]])
@@ -162,17 +162,18 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SCORCHED TAPE",
         "The echoes are more broken than the sound. M1: repeats.",
-        (0.1, 4.9),
+        (-5.3, 5.1),
         || {
             serial([
                 space([[0.0, 0.0, 1.2]]).set(space::FOLD, 32.0),
                 taps([[0.23, 1900.0, 1.0], [0.46, 1300.0, 0.9]])
                     .set(tape::FEEDBACK, 50.0)
-                    .set(tape::Q, 2.0)
+                    .set(tape::Q, 1.0)
                     .wide(90.0),
                 room(1.0, 2.0),
             ])
-            .m1(b(tape::FEEDBACK), 0.35)
+            .m1(b(tape::FEEDBACK), 0.5)
+            .m1(b(Z), 0.25)
             .mix(45.0)
             .done()
         },

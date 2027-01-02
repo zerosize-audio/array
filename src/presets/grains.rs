@@ -6,7 +6,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "CLOUD NINE",
         "Eight heads scattered over a second. M1: further back.",
-        (8.0, 5.1),
+        (7.2, 4.3),
         || {
             serial([
                 grain(each(8, |i| {
@@ -31,7 +31,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "OCTAVE HAZE",
         "A soft octave above, over and over. M1: feeds it.",
-        (13.2, 5.5),
+        (11.7, 4.7),
         || {
             serial([
                 grain([[0.18, 12.0, 1.0], [0.33, 12.0, 0.9], [0.5, 0.0, 0.8]])
@@ -49,7 +49,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "REVERSE HALO",
         "The last half second, backwards. M1: longer pieces.",
-        (0.7, 5.5),
+        (2.2, 5.7),
         || {
             serial([
                 grain([[0.5, 0.0, 1.1], [0.9, 0.0, 0.9]])
@@ -69,7 +69,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "STUTTER GLASS",
         "Tiny grains with their own buzz. M1: further apart.",
-        (-2.5, 7.0),
+        (2.5, 6.6),
         || {
             serial([
                 grain([[0.08, 0.0, 1.0], [0.16, 7.0, 0.8], [0.24, 12.0, 0.7]])
@@ -89,7 +89,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SLOW MOTION",
         "Every moment lasts four times as long. M1: stands still.",
-        (5.1, 5.3),
+        (4.2, 7.4),
         || {
             serial([
                 grain([[0.2, 0.0, 1.0], [0.6, 0.0, 1.0], [1.1, 0.0, 1.0]])
@@ -107,7 +107,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "STACKED FIFTHS",
         "Four voices, a fifth between each. M1: pulls them together.",
-        (1.8, 5.4),
+        (0.1, 6.2),
         || {
             serial([
                 grain([
@@ -129,7 +129,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SKIPPING DISC",
         "Each attack throws the needle somewhere else. M1: further.",
-        (-2.6, 6.9),
+        (2.0, 5.2),
         || {
             serial([
                 grain([[0.1, 0.0, 1.0], [0.2, 0.0, 0.9]])
@@ -151,7 +151,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "SLOW TWIN",
         "Someone larger, an octave down, always behind. M1: closer.",
-        (0.1, 5.3),
+        (2.4, 5.1),
         || {
             serial([
                 grain([[0.35, -12.0, 1.1], [0.7, -12.0, 0.8]])
@@ -168,7 +168,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "FREEZE FRAME",
         "M1 past the middle holds what is sounding.",
-        (4.6, 4.8),
+        (4.6, 5.5),
         || {
             serial([
                 grain([
@@ -191,7 +191,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "PITCH RAIN",
         "Drops that fall on the notes of a scale. M1: heavier rain.",
-        (12.2, 5.0),
+        (15.7, 5.4),
         || {
             serial([
                 grain(each(6, |i| [0.1 + 0.11 * i, 0.0, 1.0]))

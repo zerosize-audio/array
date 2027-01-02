@@ -68,7 +68,7 @@ pub const PRESETS: [Factory; 10] = [
         (-8.9, 5.3),
         || {
             serial([
-                chisel([[800.0, 12.0, 2.2]])
+                chisel([[800.0, 12.0, 3.6]])
                     .set(chisel::PHASE_MODE, 1.0)
                     .set(chisel::BUMP, 40.0),
                 tape([[0.25, 5000.0, 0.8]]).mix(35.0),
@@ -103,7 +103,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "BREATHING PAD",
         "Swells between the notes. M1: a longer wash.",
-        (17.1, 6.3),
+        (15.8, 4.6),
         || {
             serial([
                 grain([[0.2, 0.0, 1.0], [0.37, 12.0, 0.7], [0.6, 0.0, 0.9]])
@@ -125,7 +125,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "COIN TOSS",
         "Half of the attacks jump an octave. M1: louder jumps.",
-        (3.1, 7.1),
+        (3.7, 6.2),
         || {
             serial([
                 grain([[0.03, 0.0, 1.0], [0.03, 12.0, 0.4]])
@@ -144,7 +144,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "THREE AGAINST 4",
         "Two strings struck in three, two in four. M1: longer strings.",
-        (3.6, 7.1),
+        (6.3, 9.2),
         || {
             serial([
                 reson(notes(&[48.0, 55.0, 63.0, 70.0], 0.5))
@@ -186,7 +186,7 @@ pub const PRESETS: [Factory; 10] = [
     Factory::new(
         "STEP SHIFTER",
         "Changes key on every beat. M1: larger steps.",
-        (1.8, 7.0),
+        (4.9, 6.0),
         || {
             serial([
                 grain([[0.05, 0.0, 1.0], [0.05, 0.0, 0.8]])
