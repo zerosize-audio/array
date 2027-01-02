@@ -70,7 +70,16 @@ impl Cx<'_> {
 
     pub fn spec(&self, to: Dest) -> Option<&'static Spec> {
         let engine = match to {
-            Dest::Slot { slot, .. } => self.engine(slot.into()),
+            Dest::Slot { slot, target, .. } => {
+                let (s, engine) = (usize::from(slot), self.engine(slot.into()));
+                let axis = [Target::X, Target::Y, Target::Z]
+                    .iter()
+                    .position(|t| *t == target);
+                if let Some(axis) = axis {
+                    return Some(&engine.axes_in(self.latency_plan().spectral[s])[axis]);
+                }
+                engine
+            }
             _ => Engine::default(),
         };
         spec_of(to, engine)
@@ -865,6 +874,12 @@ fn needs(cx: &Cx, to: Dest) -> Option<&'static str> {
         (Engine::Grain, knob::grain::DETECT) => {
             Some("Joins the grains where they fit. Shift the pitch to hear it.")
         }
+        (Engine::Loris, knob::loris::MORPH) => Some(
+            "From the tones of the input to those of the sidechain. Connect a sidechain to hear it.",
+        ),
+        (Engine::Loris, knob::loris::PARTIALS) => Some(
+            "How many tones the cursors share. 32, 64 and 128 differ only when something rebuilds the sound.",
+        ),
         (Engine::Tape, knob::tape::FADE) => Some(
             "Heads that you move fade instead of bending. Away from SPEED 1x it also shifts the pitch for good.",
         ),

@@ -156,10 +156,11 @@ fn randomize(cx: &Cx, st: &mut State) {
     let engine = cx.engine(s);
     let tones = Tones::new(&cx.patch.scale, cx.patch.root, cx.now.chord);
     let amount = st.amount;
+    let axes = engine.axes_in(cx.latency_plan().spectral[s]);
     let rng = &mut st.rng;
     cx.params
         .shared
-        .edit(|p| scatter(&mut p.banks[s], engine, amount, &tones, rng));
+        .edit(|p| scatter(&mut p.banks[s], engine, axes, amount, &tones, rng));
     let knobs = (0..engine.knobs().len().min(KNOBS)).map(|k| Target::Knob(k as u8));
     for t in knobs.chain([Target::Spread, Target::Mix]) {
         let to = Dest::slot(s, t);

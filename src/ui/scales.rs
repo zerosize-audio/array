@@ -213,7 +213,14 @@ pub fn change_mode(bank: &mut SlotBank, from: usize, to: usize) {
 }
 
 /// Move every cursor towards a random place, by `amount`.
-pub fn scatter(bank: &mut SlotBank, engine: Engine, amount: f32, tones: &Tones, rng: &mut Rng) {
+pub fn scatter(
+    bank: &mut SlotBank,
+    engine: Engine,
+    axes: &[Spec; 3],
+    amount: f32,
+    tones: &Tones,
+    rng: &mut Rng,
+) {
     for i in 0..bank.active_count {
         let mut p = bank.point(i);
         for v in [&mut p.x, &mut p.y] {
@@ -221,7 +228,7 @@ pub fn scatter(bank: &mut SlotBank, engine: Engine, amount: f32, tones: &Tones, 
         }
         // Gains stay in the upper half, so chance alone does not silence a cursor.
         p.z += (0.4 + 0.4 * rng.unit() - p.z) * amount;
-        p.x = tones.snap_x(engine, engine.axes(), p.x);
+        p.x = tones.snap_x(engine, axes, p.x);
         bank.place(i, p);
     }
 }
@@ -331,7 +338,14 @@ mod tests {
                 distribute(&mut b, e, e.axes_in(true), how, &Tones::new("MIN7", 2, 0));
                 assert!(b.x.0.iter().all(|x| (0.0..=1.0).contains(x)), "{e:?}");
                 distribute(&mut b, e, e.axes(), how, &Tones::new("MIN7", 2, 0));
-                scatter(&mut b, e, 1.0, &Tones::new("MIN7", 2, 0), &mut rng);
+                scatter(
+                    &mut b,
+                    e,
+                    e.axes(),
+                    1.0,
+                    &Tones::new("MIN7", 2, 0),
+                    &mut rng,
+                );
                 assert!(b.x.0.iter().all(|x| (0.0..=1.0).contains(x)), "{e:?}");
             }
         }
