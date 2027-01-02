@@ -287,18 +287,18 @@
   <div class="about">
     <p class="lead">One loop of tape and many heads that play it. Each head is a cursor, up to 32 cursors.</p>
     <p>Across is how far behind the recording a head sits, from a millisecond to half a minute. Up is the pitch of its filter.</p>
-    <p>Move a head and its pitch bends, as on a real machine.</p>
+    <p>Move a head and its pitch bends, as on a real machine. A single head keeps the sound as wide as it came in.</p>
   </div>
   <div class="toy" data-engine="tape"></div>
   <table class="range">
-    <tr><th>DELAY</th><td>1 ms to 30.00 s</td><td>How late the echo is.</td></tr>
+    <tr><th>DELAY</th><td>1 ms to 30.00 s</td><td>How late the echo is when <b>SPEED</b> is at 1x. At 0.5x it comes twice as late, at 2x in half the time.</td></tr>
     <tr><th>CUTOFF</th><td>40.0 Hz to 18.00 kHz</td><td>The pitch of a band-pass on this head. It does nothing while <b>Q</b> is at 0.</td></tr>
     <tr><th>GAIN</th><td>-inf dB to +6.0 dB</td><td>How loud it is.</td></tr>
-    <tr><th>SPEED</th><td>0.10x to 2.00x</td><td>The speed of the tape. Slow it down, and what is on it drops in pitch.</td></tr>
-    <tr><th>FADE</th><td>0.0 ms to 250 ms</td><td>Above 0, a head you move fades to its new place and doesn't bend.</td></tr>
-    <tr><th>Q</th><td>0.0 to 12.0</td><td>How narrow the filter of each head is. 0 switches it off.</td></tr>
-    <tr><th>FEEDBACK</th><td>0 % to 110 %</td><td>How much goes back on the tape. Above 100 % it builds up until the tape saturates.</td></tr>
-    <tr><th>ROTATE</th><td>0 % to 100 %</td><td>Turns left into right on each round. 100 % is ping-pong.</td></tr>
+    <tr><th>SPEED</th><td>0.10x to 2.00x</td><td>The speed of the tape. Slow it down, and what is on it drops in pitch. What you record after that comes back at its own pitch, but later. Very slow tape loses its treble.</td></tr>
+    <tr><th>FADE</th><td>0.0 ms to 250 ms</td><td>Above 0, a head you move fades to its new place and doesn't bend. Away from 1x it also shifts the pitch for good: at 0.5x the echoes are an octave up, at 2x an octave down. At 1x, with nothing moving, you don't hear it.</td></tr>
+    <tr><th>Q</th><td>0.0 to 12.0</td><td>How narrow the filter of each head is. 0 switches it off. High values ring at <b>CUTOFF</b>.</td></tr>
+    <tr><th>FEEDBACK</th><td>0 % to 110 %</td><td>How much goes back on the tape. Above 100 % a single head builds up until the tape saturates. Several heads share it, so their echoes die away sooner, most of all with a low <b>SPREAD</b>.</td></tr>
+    <tr><th>ROTATE</th><td>0 % to 100 %</td><td>Sends left to right and right to left on each round. 100 % is ping-pong: give it a sound from one side, or two heads with <b>SPREAD</b> at 0 %. 50 % brings the echoes to the middle.</td></tr>
   </table>
 </section>
 
