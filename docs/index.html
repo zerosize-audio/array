@@ -212,20 +212,21 @@
   <div class="about">
     <p class="lead">Strings that ring when sound hits them. Each cursor is one string, up to 16 cursors.</p>
     <p>Tune them to a chord and drums turn into a harp. Tune them low and short and they are pipes and boxes.</p>
-    <p>At the top of the plane a string holds for ever.</p>
+    <p>At the top of the plane a string holds for ever, however high or damped it is. With DAMP up, its overtones still die away and leave the pure note.</p>
+    <p>Play in the key of the strings and they answer loudest. A single string keeps the sound as wide as it came in.</p>
   </div>
   <div class="toy" data-engine="reson"></div>
   <table class="range">
     <tr><th>PITCH</th><td>2.0 Hz to 4.00 kHz</td><td>The note of the string. At the low end you hear single echoes.</td></tr>
-    <tr><th>DECAY</th><td>10 ms to HOLD</td><td>How long it rings.</td></tr>
+    <tr><th>DECAY</th><td>10 ms to HOLD</td><td>How long its note rings, whatever DAMP does.</td></tr>
     <tr><th>GAIN</th><td>-inf dB to +6.0 dB</td><td>How loud it is.</td></tr>
-    <tr><th>DAMP</th><td>0 % to 100 %</td><td>How fast the high overtones die. Low is steel, high is felt.</td></tr>
+    <tr><th>DAMP</th><td>0 % to 100 %</td><td>How fast the high overtones die. Low is steel, high is felt. The note itself rings on.</td></tr>
     <tr><th>WARP</th><td>0 % to 100 %</td><td>Makes the string stiff, so that its overtones go out of tune: from string to bar to bell.</td></tr>
     <tr><th>PHASE</th><td>0 % to 100 %</td><td>Takes out the even overtones. At the top it is hollow, like a reed pipe.</td></tr>
     <tr><th>PREDELAY</th><td>0.0 ms to 250 ms</td><td>How long the sound takes to reach the strings.</td></tr>
-    <tr><th>TRACK</th><td>FREE, MIDI, F0</td><td>Moves all strings with the last MIDI note, or with the pitch of the input. At middle C they are where you put them.</td></tr>
+    <tr><th>TRACK</th><td>FREE, MIDI, F0</td><td>Moves all strings with the last MIDI note, or with the pitch of the input. At middle C they are where you put them, and until the first note comes.</td></tr>
     <tr><th>EXCITER</th><td>INPUT, SIDE, GATE</td><td>What strikes them: the input, the sidechain, or only the attacks of the input.</td></tr>
-    <tr><th>ROTATE</th><td>0 % to 100 %</td><td>Lets neighbours pass their sound to each other.</td></tr>
+    <tr><th>ROTATE</th><td>0 % to 100 %</td><td>Lets neighbours pass their sound to each other. With one string, the sides of a stereo sound change places each time it comes round, the high overtones first. With one string and a mono sound it does nothing.</td></tr>
   </table>
 </section>
 
