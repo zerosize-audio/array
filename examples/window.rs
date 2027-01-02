@@ -355,14 +355,14 @@ const COUNTED: std::ops::Range<usize> = 3..6;
 
 /// Fail if the editor drew too little. `marks` has the frames that there were at the start of each second.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn still_draws(marks: &[u32]) -> Outcome {
+fn still_draws(marks: &[u32], least: u32) -> Outcome {
     let counts: Vec<u32> = marks.windows(2).map(|m| m[1] - m[0]).collect();
     println!(
         "frames in each second: {counts:?}, with the pointer at rest from {}",
         COUNTED.start
     );
     // Slow machines without a graphics card draw few, but must not stop.
-    if counts[COUNTED].iter().any(|&n| n < 4) {
+    if counts[COUNTED].iter().any(|&n| n < least) {
         return Err("the editor stopped drawing".into());
     }
     Ok(())
@@ -536,7 +536,8 @@ fn main() -> Outcome {
     unsafe { gui.destroy.expect("destroy")(p.0) };
     println!("closed after {frames} frames");
     if is_check {
-        still_draws(&marks)?;
+        // A timer gets less of a slow machine than a display link.
+        still_draws(&marks, if is_old { 2 } else { 4 })?;
         println!("this instance again:");
         opens_at(&p, OTHER)?;
         println!("another instance:");

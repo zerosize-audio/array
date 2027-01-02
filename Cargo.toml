@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = [".", "xtask"]
-exclude = ["vendor/baseview", "vendor/egui-baseview"]
+exclude = ["vendor/egui-baseview"]
 
 [package]
 name = "array"
@@ -99,7 +99,6 @@ opt-level = 2
 # ends it with a panic. See vendor/egui-baseview/README.md.
 [patch.crates-io]
 egui-baseview = { path = "vendor/egui-baseview" }
-# The UI kit's baseview (a close on Linux always waits for the window's thread, and on macOS no hidden window
-# is left for a file dialog to open on) with one more change: the editor opens before macOS 14 too.
-# See vendor/baseview/ZEROSIZE.md.
-baseview = { path = "vendor/baseview" }
+# baseview from the UI kit: a close on Linux always waits for the window's thread, and on macOS no hidden
+# window is left for a file dialog to open on, and the editor opens before macOS 14 too.
+baseview = { git = "https://github.com/zerosize-audio/ui", branch = "main" }
