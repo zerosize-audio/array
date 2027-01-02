@@ -36,6 +36,12 @@ const STILL: f32 = 0.03;
 const DENSE: f64 = 1.1;
 /// The fastest: four octaves up at a RATE of 200 %.
 const MOST: usize = 32;
+/// What counts as sound: -70 dBFS. Music at -50 dBFS is well above it.
+const SOUND: f32 = 3.2e-4;
+/// Seconds that a sound goes on after its last peak, so that a low wave has no gaps.
+const RINGS: f32 = 0.01;
+/// The least share of a loop that has to be sound: one in so many.
+const SHARE: i64 = 8;
 /// Samples that a grain stays behind the write head, for the interpolation.
 const MARGIN: f64 = 4.0;
 
@@ -111,12 +117,59 @@ impl Frozen {
     }
 }
 
+/// Where one channel of the live rings holds sound: for every sub-block, how many before it did.
+/// Two looks tell how much sound there is between them.
+struct Heard {
+    before: Box<[u32]>,
+    count: u32,
+    /// Of the sub-block that is running.
+    peak: f32,
+    rings: u32,
+    ring_for: u32,
+}
+
+impl Heard {
+    fn new(len: usize, sr: f32) -> Self {
+        Self {
+            before: vec![0; len / SUB_BLOCK + 2].into_boxed_slice(),
+            count: 0,
+            peak: 0.0,
+            rings: 0,
+            ring_for: (RINGS * sr) as u32 / SUB_BLOCK as u32 + 1,
+        }
+    }
+
+    fn reset(&mut self) {
+        (self.count, self.peak, self.rings) = (0, 0.0, 0);
+    }
+
+    /// The sub-block that ends at `head` is over.
+    fn close(&mut self, head: i64) {
+        self.rings = if self.peak > SOUND {
+            self.ring_for
+        } else {
+            self.rings.saturating_sub(1)
+        };
+        self.peak = 0.0;
+        self.count += u32::from(self.rings > 0 && head > 0);
+        self.before[(head as usize / SUB_BLOCK) % self.before.len()] = self.count;
+    }
+
+    /// Sub-blocks with sound among the `blocks` from sub-block `from` on. All must be over and
+    /// in the memory.
+    fn within(&self, from: i64, blocks: i64) -> i64 {
+        let at = |block: i64| self.before[block.max(0) as usize % self.before.len()];
+        i64::from(at(from + blocks) - at(from))
+    }
+}
+
 pub struct GrainHeads {
     sr: f32,
     /// The longest step between the reads of a fast grain. At 176 kHz and above, every second
     /// sample holds all there is to hear.
     stride: f64,
     live: [Ring; 2],
+    heard: [Heard; 2],
     frozen: [Frozen; N],
     grains: [[Grain; 2]; N],
     limits: [[Steep; 2]; V],
@@ -161,6 +214,7 @@ impl GrainHeads {
             sr,
             stride: if sr < 176_000.0 { 1.0 } else { 2.0 },
             live: [0, 1].map(|_| Ring::new(len)),
+            heard: [0, 1].map(|_| Heard::new(len, sr)),
             frozen: std::array::from_fn(|_| Frozen::new((FROZEN * sr) as usize)),
             grains: [[Grain::default(); 2]; N],
             limits: [[Steep::default(); 2]; V],
@@ -274,7 +328,7 @@ impl GrainHeads {
     }
 
     fn freeze(&mut self, i: usize, on: bool) {
-        let f = &mut self.frozen[i];
+        let f = &self.frozen[i];
         if on == f.on {
             return;
         }
@@ -284,11 +338,38 @@ impl GrainHeads {
                 return;
             }
             let len = f.data.len() as i64;
-            let behind = i64::from(self.delay[i] as i32).max(len);
-            f.from = self.live[0].head() - behind;
-            f.copied = 0;
+            let from = self.live[0].head() - i64::from(self.delay[i] as i32).max(len);
+            // What is silent is not worth holding: wait for a sound, and until the loop begins
+            // with it. Until then the head goes on as a delay.
+            let [first, last, want] = self.loop_ends(i);
+            let span = f64::from(self.window[i]) * f64::from(self.rate[i]);
+            let start = want.min(last).max(first) + span.min(0.0);
+            let block = (from + start as i64).div_euclid(SUB_BLOCK as i64);
+            let blocks = (span.abs() as i64 / SUB_BLOCK as i64).max(1);
+            let is_sound = |(heard, gain): (&Heard, f32)| {
+                gain > 0.1
+                    && heard.within(block, 1) > 0
+                    && heard.within(block, blocks) * SHARE >= blocks
+            };
+            if !self.heard.iter().zip(self.listen[i]).any(is_sound) {
+                return;
+            }
+            let f = &mut self.frozen[i];
+            (f.from, f.copied) = (from, 0);
         }
-        f.on = on;
+        self.frozen[i].on = on;
+    }
+
+    /// Where a grain in the loop of head `i` may start at the earliest and the latest, so that it
+    /// does not run over the ends, and where DELAY wants it.
+    fn loop_ends(&self, i: usize) -> [f64; 3] {
+        let span = f64::from(self.window[i]) * f64::from(self.rate[i]);
+        let len = self.frozen[i].data.len() as f64;
+        [
+            MARGIN - span.min(0.0),
+            len - MARGIN - span.max(0.0),
+            len - f64::from(self.delay[i]),
+        ]
     }
 
     /// Start the next grain of head `i`.
@@ -298,15 +379,12 @@ impl GrainHeads {
         let delay = f64::from(self.delay[i]);
         let is_held = self.frozen[i].on;
         let (head, len) = (self.live[0].head() as f64, self.frozen[i].data.len() as f64);
-        // Where it may start: a grain faster than real time must not catch the write head, and
-        // one in the loop must not run over its ends.
-        let (first, last, want) = if is_held {
-            let span = window * rate.abs();
-            let (down, up) = if rate < 0.0 { (span, 0.0) } else { (0.0, span) };
-            (MARGIN + down, len - MARGIN - up, len - delay)
+        // A grain faster than real time must not catch the write head.
+        let [first, last, want] = if is_held {
+            self.loop_ends(i)
         } else {
             let lead = (window * (rate - 1.0)).max(0.0);
-            (f64::NEG_INFINITY, head - MARGIN - lead, head - delay)
+            [f64::NEG_INFINITY, head - MARGIN - lead, head - delay]
         };
         // On a whole sample, so that a splice is a whole number of them away.
         let mut pos = want.min(last).max(first).round();
@@ -424,6 +502,7 @@ impl GrainHeads {
 impl Process for GrainHeads {
     fn reset(&mut self) {
         self.live.iter_mut().for_each(Ring::reset);
+        self.heard.iter_mut().for_each(Heard::reset);
         self.back = [0.0; 2];
         self.fresh = true;
     }
@@ -431,6 +510,8 @@ impl Process for GrainHeads {
     fn control(&mut self, f: &Frame, cx: &Context) {
         let axes = E.axes();
         let lanes = f.lanes.min(N);
+        let head = self.live[0].head();
+        self.heard.iter_mut().for_each(|h| h.close(head));
         let started = if self.fresh { 0 } else { self.lanes };
         let synced = f.step(E, k::PSI) == 1 && cx.confidence > 0.3;
         let mut level = Lanes::ZERO;
@@ -506,7 +587,9 @@ impl Process for GrainHeads {
         let has_ear = self.level.now[N].max(self.level.end()[N]) > 1e-6;
         for (x, out) in main.iter().zip(out) {
             for c in 0..2 {
-                self.live[c].push(x[c] + self.back[c]);
+                let v = x[c] + self.back[c];
+                self.live[c].push(v);
+                self.heard[c].peak = self.heard[c].peak.max(v.abs());
             }
             self.level.tick();
             self.left.tick();
@@ -770,6 +853,77 @@ mod tests {
                 sharpest(&out)
             );
         }
+    }
+
+    /// The ways to hold a moment from the first sample on.
+    fn holding() -> [(&'static str, SlotScene); 4] {
+        let mut slow = head(0.1, 0.0);
+        set(&mut slow, k::RATE, 0.0);
+        let mut frozen = head(0.1, 0.0);
+        frozen.bank.flag[0] = true;
+        let mut reverse = frozen;
+        set(&mut reverse, k::RATE, -100.0);
+        [
+            ("STALL", head(0.1, f32::NEG_INFINITY)),
+            ("RATE", slow),
+            ("FREEZE", frozen),
+            ("FREEZE in reverse", reverse),
+        ]
+    }
+
+    #[test]
+    fn a_hold_in_silence_waits_for_sound() {
+        // Half a second of nothing, a second of a tone, and nothing again. -50 dBFS will do.
+        for amp in [0.5, 0.0045] {
+            let mut input = sine(192_000, 330.0, SR, amp);
+            input[..24_000].fill([0.0; 2]);
+            input[72_000..].fill([0.0; 2]);
+            // Without a corner at the start, which would be heard as such when played back.
+            for (i, x) in input[24_000..24_096].iter_mut().enumerate() {
+                let rise = 0.5 - 0.5 * (PI * i as f32 / 96.0).cos();
+                *x = x.map(|v| v * rise);
+            }
+            for (name, s) in holding() {
+                for ms in [20.0, 80.0, 600.0] {
+                    let mut s = s;
+                    set(&mut s, k::WINDOW, ms);
+                    let out = run(&s, &input);
+                    assert!(rms(&out[..24_000]) < 1e-6);
+                    // All of the loop is sound, so it never gets quieter.
+                    let held = &out[72_000..];
+                    let quiet = held.chunks_exact(960).map(rms).fold(1.0, f32::min);
+                    assert!(quiet > 0.6 * amp, "{name}, {ms} ms, {amp}: {quiet}");
+                    let sharp = sharpest(&out[30_000..]);
+                    assert!(sharp < 0.003 * amp, "{name}, {ms} ms, {amp}: {sharp}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_held_loop_stays_what_it_was() {
+        let mut input = sine(240_000, 330.0, SR, 0.5);
+        input[..24_000].fill([0.0; 2]);
+        input[72_000..120_000].fill([0.0; 2]);
+        input[120_000..].copy_from_slice(&sine(120_000, 700.0, SR, 0.5));
+        for (name, s) in holding() {
+            let out = run(&s, &input);
+            for second in [&out[72_000..120_000], &out[192_000..]] {
+                let (old, new) = (tone(second, 330.0, 48e3), tone(second, 700.0, 48e3));
+                assert!(old > 0.4 && new < 0.01, "{name}: {old}, {new}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tick_is_not_worth_holding() {
+        let mut input = vec![[0.0; 2]; 96_000];
+        input[24_000..24_050].fill([0.5; 2]);
+        input[48_000..].copy_from_slice(&sine(48_000, 330.0, SR, 0.5));
+        let mut s = holding()[0].1;
+        set(&mut s, k::WINDOW, 400.0);
+        let out = run(&s, &input);
+        assert!(tone(&out[84_000..], 330.0, 48e3) > 0.4);
     }
 
     #[test]
