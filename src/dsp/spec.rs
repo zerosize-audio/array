@@ -562,6 +562,28 @@ static LORIS_AXES: [Spec; 3] = [
     spec("NOISE", PERCENT, 0.1),
     spec("GAIN", LEVEL, 0.7),
 ];
+/// The axes of LORIS in MORPH, where a cursor moves the tones it holds. The middle leaves them.
+static LORIS_MORPH_AXES: [Spec; 3] = [
+    spec(
+        "SHIFT",
+        Map::Lin {
+            lo: -24.0,
+            hi: 24.0,
+            unit: "st",
+        },
+        0.5,
+    ),
+    spec(
+        "LEVEL",
+        Map::Lin {
+            lo: -24.0,
+            hi: 24.0,
+            unit: "dB",
+        },
+        0.5,
+    ),
+    spec("GAIN", LEVEL, 0.7),
+];
 static GRAIN_AXES: [Spec; 3] = [
     spec(
         "DELAY",
@@ -663,6 +685,15 @@ impl Engine {
         }
     }
 
+    /// What the axes are in the spectral form, or in the other one.
+    #[must_use]
+    pub fn axes_in(self, spectral: bool) -> &'static [Spec; 3] {
+        match self {
+            Self::Loris if spectral => &LORIS_MORPH_AXES,
+            _ => self.axes(),
+        }
+    }
+
     #[must_use]
     pub fn max_cursors(self) -> usize {
         match self {
@@ -730,7 +761,7 @@ mod tests {
     fn all_specs() -> impl Iterator<Item = &'static Spec> {
         Engine::ALL
             .into_iter()
-            .flat_map(|e| e.knobs().iter().chain(e.axes()))
+            .flat_map(|e| e.knobs().iter().chain(e.axes()).chain(e.axes_in(true)))
     }
 
     #[test]
