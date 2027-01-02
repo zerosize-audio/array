@@ -268,20 +268,20 @@
   <h2>grain</h2>
   <div class="about">
     <p class="lead">Players that read the last ten seconds in small pieces, at any pitch. Each has one cursor, up to 8 cursors.</p>
-    <p>Across is how far back a player reads, up is how far it shifts the pitch. All the way down it stops and repeats one moment.</p>
+    <p>Across is how far back a player reads, up is how far it shifts the pitch. All the way down it stops and repeats one moment. A single cursor keeps the sound as wide as it came in.</p>
     <p><b>FREEZE</b>, or a right-click on a cursor, keeps what it plays while everything else goes on.</p>
   </div>
   <div class="toy" data-engine="grain"></div>
   <table class="range">
-    <tr><th>DELAY</th><td>0 ms to 10.00 s</td><td>How far back it reads.</td></tr>
-    <tr><th>SHIFT</th><td>STALL to +48.0 st</td><td>The pitch, in semitones. <b>STALL</b> stands still.</td></tr>
+    <tr><th>DELAY</th><td>0 ms to 10.00 s</td><td>How far back it reads. A player that shifts up needs a head start: an octave up, it is at least one <b>WINDOW</b> late.</td></tr>
+    <tr><th>SHIFT</th><td>STALL to +48.0 st</td><td>The pitch, in semitones. <b>STALL</b> holds one moment and repeats it.</td></tr>
     <tr><th>GAIN</th><td>-inf dB to +6.0 dB</td><td>How loud it is.</td></tr>
-    <tr><th>WINDOW</th><td>4.0 ms to 2000 ms</td><td>How long a grain is. Short ones buzz, long ones stutter and smear.</td></tr>
-    <tr><th>DETECT</th><td>0 % to 100 %</td><td>Looks for a good place to join two grains. High is smooth, 0 % is rough.</td></tr>
+    <tr><th>WINDOW</th><td>4.0 ms to 2000 ms</td><td>How long a grain is. Short ones buzz, long ones stutter and smear. Around 20 ms keeps drums tight, longer ones can double a hit. At 0 st and a <b>RATE</b> of 100 % you hear no difference.</td></tr>
+    <tr><th>DETECT</th><td>0 % to 100 %</td><td>Looks for a good place to join two grains. 0 % is off and rough. A little smooths high notes, half of it a voice, all of it low bass too. Like <b>WINDOW</b>, it needs a shift to be heard.</td></tr>
     <tr><th>PSI-SYNC</th><td>OFF, ON</td><td>Makes each grain two waves of the input long, when it has a clear pitch. Good for single notes and voices.</td></tr>
-    <tr><th>RATE</th><td>-200 % to 200 %</td><td>How fast a grain is played. Below zero it runs backwards.</td></tr>
+    <tr><th>RATE</th><td>-200 % to 200 %</td><td>How fast a grain is played. It moves the pitch too: 200 % is an octave up. Below zero it runs backwards, and 0 % holds one moment.</td></tr>
     <tr><th>FEEDBACK</th><td>0 % to 110 %</td><td>Sends the grains round again. With a shift they climb or fall each time.</td></tr>
-    <tr><th>ROTATE</th><td>0 % to 100 %</td><td>Turns left into right on each round. 100 % is ping-pong.</td></tr>
+    <tr><th>ROTATE</th><td>0 % to 100 %</td><td>Swaps left and right on each round. 100 % is ping-pong. It needs some <b>FEEDBACK</b>, and a stereo sound or two cursors with <b>SPREAD</b> below 100 %.</td></tr>
   </table>
 </section>
 
