@@ -86,6 +86,12 @@ jobs:
         timeout-minutes: 10
         run: cargo run --locked --example window -- check
 
+      # The runners have a newer system than many users.
+      - name: Check that the editor opens before macOS 14
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: cargo run --locked --example window -- check-old
+
       - name: Bundle
         run: cargo xtask ${{ matrix.bundle }} array --release --locked
 
