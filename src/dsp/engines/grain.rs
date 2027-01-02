@@ -891,7 +891,12 @@ mod tests {
                     assert!(rms(&out[..24_000]) < 1e-6);
                     // All of the loop is sound, so it never gets quieter.
                     let held = &out[72_000..];
-                    let quiet = held.chunks_exact(960).map(rms).fold(1.0, f32::min);
+                    let quiet = held
+                        .as_chunks::<960>()
+                        .0
+                        .iter()
+                        .map(|c| rms(c))
+                        .fold(1.0, f32::min);
                     assert!(quiet > 0.6 * amp, "{name}, {ms} ms, {amp}: {quiet}");
                     let sharp = sharpest(&out[30_000..]);
                     assert!(sharp < 0.003 * amp, "{name}, {ms} ms, {amp}: {sharp}");
