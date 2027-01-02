@@ -693,9 +693,10 @@ impl Engine {
     /// Whether knob `k` does anything in the spectral form, or in the other one.
     #[must_use]
     pub fn uses(self, k: usize, spectral: bool) -> bool {
-        use knob::loris;
+        use knob::{chisel, loris};
         match (self, k) {
-            (
+            (Self::Chisel, chisel::SLOPE | chisel::FLIP)
+            | (
                 Self::Loris,
                 loris::MORPH
                 | loris::PARTIALS

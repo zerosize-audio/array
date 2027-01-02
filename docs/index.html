@@ -189,6 +189,7 @@
   <div class="about">
     <p class="lead">A filter you draw. Each cursor is a band of the spectrum, up to 16 cursors.</p>
     <p>A band with a positive width lets sound through, and everything outside the bands goes. A negative width cuts a hole instead. With holes only, the rest passes untouched.</p>
+    <p>One cursor alone keeps the stereo width of your sound. With more, <b>SPREAD</b> places the bands left and right.</p>
     <p>At the left edge of the plane a band turns into a low-pass, and a hole into a high-pass.</p>
   </div>
   <div class="toy" data-engine="chisel"></div>
@@ -196,12 +197,12 @@
     <tr><th>PITCH</th><td>20.0 Hz to 20.00 kHz</td><td>The middle of the band.</td></tr>
     <tr><th>WIDTH</th><td>-60.0 st to 60.0 st</td><td>How wide it is, in semitones. Below zero it cuts.</td></tr>
     <tr><th>GAIN</th><td>-inf dB to +18.0 dB</td><td>How loud the band is.</td></tr>
-    <tr><th>SLOPE</th><td>0.1 st to 36.0 st</td><td>How soft the edges are. Small is steep. Only in the linear-phase form.</td></tr>
-    <tr><th>BUMP</th><td>0 % to 100 %</td><td>A resonance on the edges.</td></tr>
-    <tr><th>X-ENV</th><td>-100 % to 100 %</td><td>The sidechain plays the bands. Above zero, what it has in a band opens that band. Below, it pushes it down.</td></tr>
-    <tr><th>FLIP</th><td>0 % to 100 %</td><td>Turns each band upside down: its low notes come out high. Only in the linear-phase form.</td></tr>
+    <tr><th>SLOPE</th><td>0.1 st to 36.0 st</td><td>How soft the edges are. Small is steep. Only in <b>LINEAR</b>.</td></tr>
+    <tr><th>BUMP</th><td>0 % to 100 %</td><td>A resonance on the edges, up to about 12 dB.</td></tr>
+    <tr><th>X-ENV</th><td>-100 % to 100 %</td><td>The sidechain plays the bands. Above zero, what it has in a band opens that band, and silence closes it. Below, it pushes the band down. Without a sidechain the input itself does it.</td></tr>
+    <tr><th>FLIP</th><td>0 % to 100 %</td><td>Turns each band upside down: its low notes come out high. Only in <b>LINEAR</b>.</td></tr>
     <tr><th>TRANSPOSE</th><td>-24.0 st to 24.0 st</td><td>Moves all bands. The sound in them keeps its pitch.</td></tr>
-    <tr><th>PHASE</th><td>LINEAR, MIN</td><td><b>LINEAR</b> keeps attacks in place and is precise, but late. It needs <b>SPECTRAL</b> in <a href="#setup">setup</a>; without it you hear <b>MIN</b>, which has no latency.</td></tr>
+    <tr><th>PHASE</th><td>LINEAR, MIN</td><td><b>LINEAR</b> keeps attacks in place and is precise, but late. It needs <b>SPECTRAL</b> in <a href="#setup">setup</a>; without it you hear <b>MIN</b>, which has no latency. <b>MIN</b> has softer edges, and no <b>SLOPE</b> or <b>FLIP</b>.</td></tr>
     <tr><th>TRACK</th><td>FREE, F0</td><td><b>F0</b> moves the bands with the pitch of the input.</td></tr>
   </table>
 </section>

@@ -843,7 +843,7 @@ fn backdrop(
     let f = &cx.now.slots[s].frame;
     let energy = &cx.now.slots[s].energy;
     match engine {
-        Engine::Chisel => response(p, cx, plane, f),
+        Engine::Chisel => response(p, cx, plane, f, s),
         Engine::Reson => combs(p, cx, plane, f, energy),
         Engine::Loris => partials(p, cx, trails, plane, f, energy),
         Engine::Grain => echoes(p, cx, plane, f, s),
@@ -853,11 +853,13 @@ fn backdrop(
 }
 
 /// CHISEL: the gain of all cursors together over the spectrum, -24 to +18 dB.
-fn response(p: &egui::Painter, cx: &Cx, plane: Plane, f: &Frame) {
+fn response(p: &egui::Painter, cx: &Cx, plane: Plane, f: &Frame, s: usize) {
     const POINTS: usize = 240;
     let map = Engine::Chisel.axes()[0].map;
     let pitch = (0..=POINTS).map(|i| 12.0 * map.value(i as f32 / POINTS as f32).log2());
-    let line: Vec<Pos2> = chisel::response(f, cx.now.features.hz, pitch)
+    let spectral = cx.now.slots[s].spectral;
+    let sr = cx.params.shared.sample_rate();
+    let line: Vec<Pos2> = chisel::response(f, cx.now.features.hz, spectral, sr, pitch)
         .enumerate()
         .map(|(i, gain)| {
             let db = 20.0 * gain.max(1e-4).log10();
